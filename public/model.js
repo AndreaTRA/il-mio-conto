@@ -296,9 +296,10 @@ export function monthlyGoalProgress(state, plan) {
   const targetCents = baselineCents === null || !months ? null : Math.ceil(Math.max(0, state.settings.targetCents - baselineCents) / months);
   const savedCents = baselineCents === null || currentCents === null ? null : currentCents - baselineCents;
   const differenceCents = savedCents === null || targetCents === null ? null : savedCents - targetCents;
+  const remainingCents = differenceCents === null ? null : Math.max(0, -differenceCents);
   const progress = differenceCents === null ? null : targetCents > 0 ? savedCents / targetCents : Number(savedCents >= 0);
 
-  return { month, previousMonth, baselineCents, savedCents, targetCents, differenceCents, progress, accountsChanged };
+  return { month, previousMonth, baselineCents, savedCents, targetCents, remainingCents, differenceCents, progress, accountsChanged };
 }
 export const reminderDay = state => state.settings.reminderDay ?? 1;
 export function reminderDate(month, day) {

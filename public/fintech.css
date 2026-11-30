@@ -244,6 +244,7 @@ dialog{background:var(--paper);border-color:#ffffff15;border-radius:var(--radius
 .goal-monthly>span{min-width:0;color:#d3c8ea;font-size:11px}
 .goal-monthly strong{display:block;color:var(--ink);font-size:18px;line-height:1.35;font-weight:600;letter-spacing:-.35px;overflow-wrap:anywhere}
 .goal-monthly strong small{color:var(--muted);font-size:10px;font-weight:400;letter-spacing:0}
+.goal-month-quota{display:block;margin-top:3px;color:var(--muted);font-size:10px;overflow-wrap:anywhere}
 .goal-monthly>a{display:grid;place-items:center;width:32px;height:32px;flex:none;border-radius:50%;border:1px solid var(--selection-border);color:var(--violet-light)}
 .goal-concealed{min-height:106px;display:grid;align-content:center;justify-items:center;gap:5px;color:var(--violet-light);font-size:22px;letter-spacing:4px}
 .goal-concealed small{color:var(--muted);font-size:9px;letter-spacing:0;text-align:center}

@@ -93,12 +93,14 @@ test('the current month compares live savings to the quota set from the previous
  assert.equal(progress().targetCents, 60000);
  assert.equal(progress().savedCents, 50000);
  assert.equal(progress().differenceCents, -10000);
+ assert.equal(progress().remainingCents, 10000);
 
  state = L.addTransaction(state, { id: crypto.randomUUID(), accountId: ids[0], amountCents: 25000,
   occurredAt: '2026-11-13T09:00:00.000Z', merchant: 'Entrata', source: 'manual', voided: false });
  assert.equal(progress().savedCents, 75000);
  assert.equal(progress().targetCents, 60000);
  assert.equal(progress().differenceCents, 15000);
+ assert.equal(progress().remainingCents, 0);
 
  state = L.setAccount(state, { ...accounts[1], archived: true });
  assert.equal(progress().savedCents, 75000);
@@ -106,6 +108,7 @@ test('the current month compares live savings to the quota set from the previous
  state = L.setAccount(state, { ...accounts[1], id: crypto.randomUUID() });
  assert.equal(progress().accountsChanged, true);
  assert.equal(progress().savedCents, null);
+ assert.equal(progress().remainingCents, null);
 });
 
 test('monthly progress distinguishes missing history, lost savings and a month with no quota', () => {
@@ -121,11 +124,13 @@ test('monthly progress distinguishes missing history, lost savings and a month w
  state = M.setEntry(state, { month: '2027-01', balanceCents: 94000, note: '' });
  assert.equal(progress().savedCents, -7000);
  assert.equal(progress().differenceCents, -17001);
+ assert.equal(progress().remainingCents, 17001);
  state.settings = { ...state.settings, targetCents: 90000 };
  assert.equal(progress().targetCents, 0);
  assert.equal(progress().progress, 0);
  state = M.setEntry(state, { month: '2027-01', balanceCents: 101000, note: '' });
  assert.equal(progress().differenceCents, 0);
+ assert.equal(progress().remainingCents, 0);
  assert.equal(progress().progress, 1);
  state.settings = { ...state.settings, deadline: '2026-12-31' };
  assert.equal(progress().targetCents, null);

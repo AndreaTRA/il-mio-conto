@@ -277,11 +277,11 @@ function dashboardGoal(summary) {
       </div>
       ${figures}
       <p class="goal-deadline">${numbersVisible && summary.progress !== null ? `${pct(summary.progress)} del traguardo · ` : ''}${deadline}</p>
-      <div class="goal-monthly"><span>Da mettere da parte questo mese<strong>${money(goal?.targetCents)}</strong></span>${planLink}</div>
+      <div class="goal-monthly"><span>Da mettere ancora da parte<strong>${money(goal?.remainingCents)}</strong><small class="goal-month-quota">Obiettivo del mese · ${money(goal?.targetCents)}</small></span>${planLink}</div>
     ` : `
       <div class="goal-visual">${totalRing}${figures}</div>
       <p class="goal-deadline">${deadline}</p>
-      <div class="goal-monthly"><span>Da mettere da parte<strong>${money(summary.plan.monthlyCents)}<small> / mese</small></strong></span>${planLink}</div>
+      <div class="goal-monthly"><span>Da mettere da parte dal prossimo mese<strong>${money(summary.plan.monthlyCents)}${summary.plan.monthlyCents === null ? '' : '<small> / mese</small>'}</strong></span>${planLink}</div>
     `}</div>
   </section>`;
 }
