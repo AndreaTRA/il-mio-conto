@@ -4,12 +4,35 @@ export const samePayload = (a, b) => JSON.stringify(validateState(a)) === JSON.s
 export const sameIdentity = (a, b) => Boolean(a && b && a.projectUrl === b.projectUrl && a.userId === b.userId);
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const MISSING = Symbol('missing');
+const checkpoint = item => item ? { openingCents: item.openingCents, openingAt: item.openingAt } : MISSING;
+const withoutCorrections = ({ balanceCorrections, ...account }) => account;
 const isBlank = payload => samePayload(payload, emptyState()) || (
   payload.entries.length === 0 && payload.accounts.length === 0 && payload.transactions.length === 0 &&
   !payload.monthlyTracking?.length &&
   payload.settings.targetCents === 5000000 && payload.settings.deadline === '2030-12-31' &&
   payload.settings.goalChosen !== true && (payload.settings.reminderDay ?? 1) === 1
 );
+
+/** Use the history of the accepted balance. Edits the user rejected during a
+ * conflict must not be presented as corrections to the resulting account. */
+function correctionsFor(account, [baseline, local, remote]) {
+  const matches = candidate => candidate && same(checkpoint(candidate), checkpoint(account));
+  const known = [local, remote].filter(candidate => matches(candidate) && candidate.balanceCorrections !== undefined);
+  if (known.length === 1) return known[0].balanceCorrections;
+  if (known.length === 2) {
+    const [left, right] = known.map(item => item.balanceCorrections);
+    const base = baseline?.balanceCorrections;
+    if (same(left, base)) return right;
+    if (same(right, base)) return left;
+    // Both branches chose the same balance. Keep a single deterministic history.
+    if (left.length !== right.length) return left.length > right.length ? left : right;
+    return JSON.stringify(left) >= JSON.stringify(right) ? left : right;
+  }
+  // An older device may omit the field. Keep previously synced corrections
+  // that still precede, or agree with, the accepted reference balance.
+  return baseline?.balanceCorrections?.filter(event => event.effectiveAt < account.openingAt ||
+    (event.effectiveAt === account.openingAt && event.afterCents === account.openingCents));
+}
 
 /** Three-way merge. Missing months are deletions only when a shared base exists. */
 export function mergeArchives(baseInput, localInput, remoteInput, preference = null) {
@@ -58,8 +81,11 @@ export function mergeArchives(baseInput, localInput, remoteInput, preference = n
   }
   // Checkpoints are atomic: an amount must always travel with its timestamp.
   // Movements are merged by immutable identity so simultaneous card payments add up.
-  const mergeRows = (key, fields) => {
-    const maps = [base?.[key] || [], local[key], remote[key]].map(rows => new Map(rows.map(row => [row.id, row])));
+  const rowVersions = key => [base?.[key] || [], local[key], remote[key]];
+  const accountVersions = rowVersions('accounts');
+  const coreAccounts = accountVersions.map(rows => rows.map(withoutCorrections));
+  const mergeRows = (key, rows, fields) => {
+    const maps = rows.map(items => new Map(items.map(item => [item.id, item])));
     return [...new Set(maps.flatMap(map => [...map.keys()]))].sort().flatMap(id => {
       const [baseline, left, right] = maps.map(map => map.get(id));
       if (same(left, right)) return left ? [left] : [];
@@ -73,17 +99,24 @@ export function mergeArchives(baseInput, localInput, remoteInput, preference = n
       }
       const row = { id };
       for (const field of fields) row[field] = pick(`${key}.${id}.${field}`, baseline?.[field] ?? MISSING, left[field], right[field]);
-      const checkpoint = item => item ? { openingCents: item.openingCents, openingAt: item.openingAt } : MISSING;
       Object.assign(row, pick(`${key}.${id}.checkpoint`, checkpoint(baseline), checkpoint(left), checkpoint(right)));
       return [row];
     });
   };
-  const accounts = mergeRows('accounts', ['name', 'currency', 'archived']);
-  const transactions = mergeRows('transactions', []);
+  const accounts = mergeRows('accounts', coreAccounts, ['name', 'currency', 'archived']);
+  const transactionVersions = rowVersions('transactions');
+  const transactions = mergeRows('transactions', transactionVersions, []);
   // A deletion/import versus a new payment is a ledger-level conflict, never a silent loss.
   const orphans = transactions.some(item => !accounts.some(account => account.id === item.accountId));
   let ledger = { accounts, transactions };
-  if (orphans) ledger = pick('ledger', base ? { accounts: base.accounts, transactions: base.transactions } : MISSING, { accounts: local.accounts, transactions: local.transactions }, { accounts: remote.accounts, transactions: remote.transactions });
+  if (orphans) {
+    const [previousLedger, localLedger, remoteLedger] = coreAccounts.map((rows, i) => ({ accounts: rows, transactions: transactionVersions[i] }));
+    ledger = pick('ledger', base ? previousLedger : MISSING, localLedger, remoteLedger);
+  }
+  ledger.accounts = ledger.accounts.map(account => {
+    const history = correctionsFor(account, accountVersions.map(rows => rows.find(item => item.id === account.id)));
+    return history === undefined ? account : { ...account, balanceCorrections: history };
+  });
 
   // These amounts are derived from the ledger, not independently entered. A
   // newer capture supersedes an older one without creating a bogus conflict.

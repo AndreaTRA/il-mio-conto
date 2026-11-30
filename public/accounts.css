@@ -21,3 +21,37 @@
 @media(max-width:800px){.sidebar-accounts{display:none}.sidebar{overflow-y:visible}.sidebar nav a span:not(.notification-badge){max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.sidebar nav a{font-size:10px;padding-inline:2px}.account-conti-shortcut{padding:22px}.account-conti-shortcut .account-actions{width:100%}.account-conti-shortcut .button{flex:1}}
 #monthly-dialog{width:min(650px,calc(100% - 32px))}.monthly-account-field{padding:16px 0;border-top:1px solid var(--line)}.monthly-account-field:first-child{margin-top:20px}.monthly-account-field label{margin-top:0}.monthly-account-field .field-help{margin-bottom:8px}.monthly-total{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;padding:20px 0;border-top:1px solid var(--line);font-size:13px}.monthly-total strong{font-size:20px;font-variant-numeric:tabular-nums;color:var(--indigo)}
 #update-banner{position:sticky;top:var(--safe-area-top);z-index:60;display:flex;justify-content:center;align-items:center;gap:14px;flex-wrap:wrap;margin:0;border-radius:0;background:#302044;border-color:#7555a4;color:var(--ink)}#sync-notice{margin-bottom:20px;font-size:13px}#sync-notice a{white-space:normal}
+
+.balance-trigger{display:inline-flex;align-items:center;gap:7px;min-height:44px;max-width:100%;padding:0;border:0;border-radius:8px;background:transparent;color:inherit;text-align:inherit;font-variant-numeric:tabular-nums}
+.balance-trigger strong{min-width:0;overflow-wrap:anywhere}
+.balance-details-icon{width:16px;height:16px;flex:none;color:var(--violet-light);vertical-align:middle}
+.balance-trigger:hover strong,.header-balance:hover strong,.mobile-balance-summary:hover strong{color:var(--violet-light)}
+.balance-trigger:focus-visible,.balance-detail-account summary:focus-visible{outline:2px solid var(--violet-light);outline-offset:3px}
+.account-card .balance-trigger{margin-block:12px 0}
+.table-balance-trigger{white-space:nowrap;justify-content:flex-end}
+.table-balance-trigger strong{font-weight:inherit}
+
+#balance-detail-dialog{width:min(580px,calc(100% - 24px))}
+#balance-detail-dialog .dialog-header{margin-bottom:5px}
+.balance-detail-subject{margin-bottom:14px;color:var(--violet-light);font-size:13px;font-weight:600;overflow-wrap:anywhere}
+.balance-formula{display:grid;gap:0;margin:0;padding:4px 12px;border:1px solid var(--selection-border);border-radius:var(--radius-control);background:var(--selection-bg)}
+.balance-formula>div,.balance-detail-reading{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);align-items:baseline;gap:10px;padding:8px 0;color:var(--muted);font-size:12px}
+.balance-formula dd,.balance-detail-reading strong{margin:0;color:var(--ink);font-weight:600;text-align:right;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.balance-formula small,.balance-detail-reading small{display:block;color:var(--muted);font-size:10px;overflow-wrap:anywhere}
+.balance-formula .balance-formula-total{border-top:1px solid var(--selection-border);padding-block:11px;color:var(--ink);font-weight:600}
+.balance-formula-total dd,.balance-detail-reading strong{font-size:16px}
+.balance-detail-note{margin:8px 0;color:var(--muted);font-size:12px;line-height:1.55}
+.balance-detail-section{margin-top:15px}
+.balance-detail-section h3{margin:0 0 6px;font-size:13px;font-weight:600}
+.balance-detail-list{display:grid;margin:0;padding:0;list-style:none}
+.balance-detail-list li,.balance-detail-account summary{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);align-items:baseline;gap:9px;padding:8px 0;border-bottom:1px solid var(--line);font-size:12px;overflow-wrap:anywhere}
+.balance-detail-list small{display:block;color:var(--muted);font-size:10px;line-height:1.6}
+.balance-detail-list b,.balance-detail-account summary strong{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+.balance-detail-account summary{cursor:pointer;min-height:36px;border-radius:5px}
+.balance-detail-account summary::-webkit-details-marker{display:none}
+.balance-detail-account summary span::before{content:'›';display:inline-block;margin-right:8px;color:var(--violet-light);font-size:16px;line-height:1}
+.balance-detail-account[open] summary span::before{transform:rotate(90deg)}
+.balance-detail-account .balance-formula{margin-top:8px}
+.balance-detail-link{display:inline-flex;align-items:center;min-height:36px;margin-top:8px}
+.balance-detail-reading{margin-top:4px;padding-block:9px;border-bottom:1px solid var(--selection-border)}
+@media(pointer:coarse){.balance-detail-account summary,.balance-detail-link{min-height:44px}}

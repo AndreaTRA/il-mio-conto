@@ -1,9 +1,15 @@
 import * as Ledger from './ledger.js';
-import { parseCents } from './model.js';
+import { entryFor, goalPlan, historyState, parseCents } from './model.js';
 import { cloudConfig } from './cloud-config.js';
 
 const esc = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const stampLabel = value => new Date(value).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' });
+const balanceStamp = value => new Date(value).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Rome' });
+const monthLabel = month => new Date(`${month}-01T12:00:00`).toLocaleDateString('it-IT', { month: 'long', year: 'numeric' });
+export const balanceDetailsIcon = '<svg class="balance-details-icon" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="10" cy="10" r="7.25"/><path d="M10 9.5v4m0-7h.01"/></svg>';
+export function balanceDetailsButton({ amount, label, action = 'explain-account', id, month, className = '' }) {
+  return `<button type="button" class="balance-trigger ${className}" data-ledger="${action}"${id ? ` data-id="${esc(id)}"` : ''}${month ? ` data-month="${esc(month)}"` : ''} aria-label="${esc(`${label} · ${amount} · Mostra il dettaglio`)}" aria-haspopup="dialog"><strong>${esc(amount)}</strong>${balanceDetailsIcon}</button>`;
+}
 const decimal = value => (value / 100).toFixed(2).replace('.', ',');
 const instantInput = value => {
   const date = new Date(value), local = new Date(date.getTime() - date.getTimezoneOffset() * 60000);
@@ -19,9 +25,9 @@ export function accountsMarkup(state, money, { full = false, accountFilter = '',
   page = Math.max(0, Math.min(page, pages - 1));
   const visible = full ? movements.slice(page * 20, page * 20 + 20) : movements.slice(0, 5);
   const markup = `<section class="panel accounts-panel" aria-labelledby="accounts-title"><div class="section-top"><div><h2 id="accounts-title">I miei conti</h2><p>Ogni spesa aggiorna solo il conto a cui appartiene.</p></div>${full ? '' : '<button class="button secondary" data-ledger="new-account">Aggiungi conto</button>'}</div>
-  <div class="accounts-total"><div><p class="panel-label">Totale dei conti</p><strong>${money(Ledger.totalBalance(state))}</strong></div><p>${active.length} ${active.length === 1 ? 'conto incluso' : 'conti inclusi'} · EUR<br>Saldo stimato dai movimenti registrati</p></div>
-  ${accounts.length ? `<div class="account-grid">${accounts.map(account => `<article class="account-card ${account.archived ? 'archived' : ''}"><div class="account-card-title"><h3><span class="account-initial" aria-hidden="true">${esc([...account.name][0].toLocaleUpperCase('it-IT'))}</span>${esc(account.name)}</h3><span>${account.archived ? 'Escluso dal totale' : 'EUR'}</span></div><p class="account-value">${money(Ledger.accountBalance(state, account.id))}</p><p class="account-checkpoint">Saldo verificato il ${stampLabel(account.openingAt)}</p><div class="account-card-actions"><button class="button secondary" data-ledger="edit-account" data-id="${account.id}">Gestisci</button>${account.archived ? '' : `<button class="button plain" data-ledger="wallet" data-id="${account.id}">Collega Apple Pay</button>`}</div></article>`).join('')}</div>` : `<div class="accounts-empty"><h3>Aggiungi il tuo primo conto o attività</h3><p>Inserisci il saldo esatto di Fineco, Revolut o di un’attività con un nome a tua scelta. Il totale si calcola da solo.</p></div>`}
-  <p class="accounts-caption">Il totale dei conti è separato dallo storico dei saldi mensili. Aggiungi manualmente entrate, bonifici e spese che non arrivano da Apple Pay. Per ora i conti sono in euro.</p>${full ? '' : '<a class="button plain" href="#conti">Conti e tutti i movimenti →</a>'}</section>
+  <div class="accounts-total"><div><p class="panel-label">Totale dei conti</p>${balanceDetailsButton({ amount: money(Ledger.totalBalance(state)), label: 'Totale dei conti', action: 'explain-total' })}</div><p>${active.length} ${active.length === 1 ? 'conto incluso' : 'conti inclusi'} · EUR<br>Saldo stimato dai movimenti registrati</p></div>
+  ${accounts.length ? `<div class="account-grid">${accounts.map(account => `<article class="account-card ${account.archived ? 'archived' : ''}"><div class="account-card-title"><h3><span class="account-initial" aria-hidden="true">${esc([...account.name][0].toLocaleUpperCase('it-IT'))}</span>${esc(account.name)}</h3><span>${account.archived ? 'Escluso dal totale' : 'EUR'}</span></div>${balanceDetailsButton({ amount: money(Ledger.accountBalance(state, account.id)), label: `Saldo di ${account.name}`, id: account.id, className: 'account-value' })}<p class="account-checkpoint">Saldo verificato il ${stampLabel(account.openingAt)}</p><div class="account-card-actions"><button class="button secondary" data-ledger="edit-account" data-id="${account.id}">Gestisci</button>${account.archived ? '' : `<button class="button plain" data-ledger="wallet" data-id="${account.id}">Collega Apple Pay</button>`}</div></article>`).join('')}</div>` : `<div class="accounts-empty"><h3>Aggiungi il tuo primo conto o attività</h3><p>Inserisci il saldo esatto di Fineco, Revolut o di un’attività con un nome a tua scelta. Il totale si calcola da solo.</p></div>`}
+  <p class="accounts-caption">Tocca un saldo per vedere come è calcolato. Aggiungi manualmente entrate, bonifici e spese che non arrivano da Apple Pay. Per ora i conti sono in euro.</p>${full ? '' : '<a class="button plain" href="#conti">Conti e tutti i movimenti →</a>'}</section>
   <section class="panel movements-panel" aria-labelledby="movements-title"><div class="section-top"><div><h2 id="movements-title">${full ? 'Movimenti' : 'Ultimi movimenti'}</h2><p>Spese, entrate e pagamenti Apple Pay.</p></div><button class="button secondary" data-ledger="new-movement" ${active.length ? '' : 'disabled'}>Aggiungi movimento</button></div>
   ${full ? `<div class="movement-filters"><div><label for="movement-filter">Filtra per conto</label><select id="movement-filter"><option value="">Tutti i conti</option>${state.accounts.map(account => `<option value="${account.id}" ${accountFilter === account.id ? 'selected' : ''}>${esc(account.name)}</option>`).join('')}</select></div><div><label for="movement-kind-filter">Tipo di movimento</label><select id="movement-kind-filter"><option value="all" ${kind === 'all' ? 'selected' : ''}>Entrate e uscite</option><option value="income" ${kind === 'income' ? 'selected' : ''}>Entrate</option><option value="expense" ${kind === 'expense' ? 'selected' : ''}>Uscite</option></select></div><div><label for="movement-search">Cerca un movimento</label><input id="movement-search" type="search" autocomplete="off" placeholder="Descrizione o conto" value="${esc(search)}"></div></div>` : ''}
   ${visible.length ? `<div class="movement-list">${visible.map(item => {
@@ -32,20 +38,96 @@ export function accountsMarkup(state, money, { full = false, accountFilter = '',
   return movementsOnly ? markup.slice(markup.indexOf('<section class="panel movements-panel"')) : markup;
 }
 
-export function createAccountsUi({ getState, getOwner, money, persist, render, toast, confirmAction, walletLinks, synchronize }) {
+export function createAccountsUi({ getState, getOwner, today, numbersVisible, money, persist, render, toast, confirmAction, walletLinks, synchronize }) {
   let editing = null, editingRevision = null, walletAccount = null, secret = '', generation = 0;
   let page = 0, previousAccountFilter = null, movementAccountFilter = '', movementSearch = '', movementKind = 'all';
   const selectedAccount = () => location.hash.startsWith('#conti/') ? getState().accounts.find(account => account.id === location.hash.slice('#conti/'.length)) || null : null;
   document.body.insertAdjacentHTML('beforeend', `
   <dialog id="bank-account-dialog" aria-labelledby="bank-account-title"><form id="bank-account-form"><div class="dialog-header"><h2 id="bank-account-title">Aggiungi conto</h2><button class="icon-button" type="button" data-close aria-label="Chiudi">×</button></div><label for="bank-name">Nome del conto o attività</label><input id="bank-name" maxlength="60" placeholder="Es. Fineco, Revolut, attività virtuali" required autocomplete="off"><label for="bank-balance">Saldo esatto attuale (€)</label><input id="bank-balance" type="text" inputmode="decimal" autocomplete="off" placeholder="0,00" aria-describedby="bank-balance-help" required><p id="bank-balance-help" class="field-help">Inserisci il saldo attuale. Le nuove spese verranno scalate da questo importo.</p><label class="ledger-check" for="bank-archived"><input id="bank-archived" type="checkbox">Escludi questo conto dal totale</label><p id="bank-error" class="form-error" role="alert"></p><div class="dialog-actions"><button class="button secondary" type="button" data-close>Annulla</button><button class="button primary" type="submit">Salva conto</button></div></form></dialog>
   <dialog id="movement-dialog" aria-labelledby="movement-title"><form id="movement-form"><div class="dialog-header"><h2 id="movement-title">Aggiungi movimento</h2><button class="icon-button" type="button" data-close aria-label="Chiudi">×</button></div><label for="movement-account">Conto</label><select id="movement-account" required></select><label for="movement-kind">Tipo</label><select id="movement-kind"><option value="expense">Uscita</option><option value="income">Entrata / rimborso</option></select><label for="movement-amount">Importo (€)</label><input id="movement-amount" inputmode="decimal" autocomplete="off" placeholder="0,00" required><label for="movement-merchant">Descrizione</label><input id="movement-merchant" maxlength="140" placeholder="Es. supermercato" required><label for="movement-date">Data e ora</label><input id="movement-date" type="datetime-local" step="0.001" required><p class="field-help">I movimenti precedenti al saldo verificato restano nello storico e non vengono sottratti di nuovo. Per un trasferimento fra tuoi conti registra un’uscita e un’entrata dello stesso importo.</p><p id="movement-error" class="form-error" role="alert"></p><div class="dialog-actions"><button class="button secondary" type="button" data-close>Annulla</button><button class="button primary" type="submit">Salva movimento</button></div></form></dialog>
-  <dialog id="wallet-dialog" aria-labelledby="wallet-title"><div class="dialog-header"><h2 id="wallet-title">Collega Apple Pay</h2><button class="icon-button" type="button" data-close aria-label="Chiudi">×</button></div><div id="wallet-content"></div></dialog>`);
+  <dialog id="wallet-dialog" aria-labelledby="wallet-title"><div class="dialog-header"><h2 id="wallet-title">Collega Apple Pay</h2><button class="icon-button" type="button" data-close aria-label="Chiudi">×</button></div><div id="wallet-content"></div></dialog>
+  <dialog id="balance-detail-dialog" aria-labelledby="balance-detail-title">
+    <div class="dialog-header"><h2 id="balance-detail-title">Da dove viene il saldo?</h2><button class="icon-button" type="button" data-close aria-label="Chiudi" autofocus>×</button></div>
+    <div id="balance-detail-content"></div>
+  </dialog>`);
   const $ = selector => document.querySelector(selector);
   const ownerIs = owner => owner && owner === getOwner();
-  function reset() { generation++; secret = ''; walletAccount = null; editing = null; previousAccountFilter = null; movementAccountFilter = ''; movementSearch = ''; movementKind = 'all'; page = 0; $('#wallet-content').replaceChildren(); }
+  function reset() { generation++; secret = ''; walletAccount = null; editing = null; previousAccountFilter = null; movementAccountFilter = ''; movementSearch = ''; movementKind = 'all'; page = 0; $('#wallet-content').replaceChildren(); $('#balance-detail-content').replaceChildren(); }
   $('#wallet-dialog').addEventListener('close', () => { generation++; secret = ''; walletAccount = null; $('#wallet-content').replaceChildren(); });
   $('#bank-account-dialog').addEventListener('close', () => { editing = null; $('#bank-account-form').reset(); });
   $('#movement-dialog').addEventListener('close', () => $('#movement-form').reset());
+  $('#balance-detail-dialog').addEventListener('close', () => $('#balance-detail-content').replaceChildren());
+  const amount = cents => esc(money(cents));
+  const signedAmount = cents => `${cents > 0 && numbersVisible() ? '+' : ''}${amount(cents)}`;
+
+  function balanceFormula({ openingCents, incomeCents, expenseCents, balanceCents }, title, reference = '') {
+    return `<dl class="balance-formula">
+      <div><dt>${title}${reference ? `<small>${esc(reference)}</small>` : ''}</dt><dd>${amount(openingCents)}</dd></div>
+      <div><dt>Entrate dopo il riferimento</dt><dd>${signedAmount(incomeCents)}</dd></div>
+      <div><dt>Spese dopo il riferimento</dt><dd>${amount(expenseCents ? -expenseCents : 0)}</dd></div>
+      <div class="balance-formula-total"><dt>Saldo attuale</dt><dd>${amount(balanceCents)}</dd></div>
+    </dl>`;
+  }
+  function accountExplanation({ account, incomeCents, expenseCents, balanceCents, includedCount, alreadyIncludedCount, voidedCount, recentMovements }) {
+    const corrections = (account.balanceCorrections || []).slice().reverse();
+    return `${balanceFormula({ openingCents: account.openingCents, incomeCents, expenseCents, balanceCents }, 'Saldo di partenza', balanceStamp(account.openingAt))}
+      <p class="balance-detail-note">Già compresi nel saldo di partenza: ${alreadyIncludedCount} · Annullati: ${voidedCount}</p>
+      ${recentMovements.length ? `<section class="balance-detail-section"><h3>${includedCount > recentMovements.length ? 'Ultimi movimenti conteggiati' : 'Movimenti conteggiati'}</h3>
+        <ul class="balance-detail-list">${recentMovements.map(item => `<li><div><strong>${esc(item.merchant || (item.amountCents > 0 ? 'Entrata' : 'Spesa'))}</strong><small>${balanceStamp(item.occurredAt)}</small></div><b>${signedAmount(item.amountCents)}</b></li>`).join('')}</ul></section>` : ''}
+      <section class="balance-detail-section"><h3>Correzioni di saldo</h3>
+        ${corrections.length ? `<p class="balance-detail-note">Il saldo di partenza comprende le correzioni fino alla data indicata.</p>
+        <ul class="balance-detail-list">${corrections.map(item => `<li><div><strong>${item.source === 'monthly' ? 'Verifica mensile' : 'Modifica manuale'}</strong><small>${balanceStamp(item.recordedAt)}${item.effectiveAt === item.recordedAt ? '' : ` · Saldo al ${balanceStamp(item.effectiveAt)}`}</small><small>${amount(item.beforeCents)} → ${amount(item.afterCents)}</small></div><b>${signedAmount(item.afterCents - item.beforeCents)}</b></li>`).join('')}</ul>` : '<p class="balance-detail-note">Qui vedrai le correzioni salvate da questa versione in poi.</p>'}
+      </section>
+      <a class="text-link balance-detail-link" href="#conti/${esc(account.id)}" data-close>Apri conti e movimenti →</a>`;
+  }
+  function totalExplanation(state) {
+    const details = state.accounts.filter(account => !account.archived).map(account => Ledger.accountBalanceDetails(state, account.id));
+    if (!details.length) return '<p class="balance-detail-note">Nessun conto è incluso nel totale.</p>';
+    const totals = { openingCents: 0, incomeCents: 0, expenseCents: 0, balanceCents: 0 };
+    for (const item of details) {
+      totals.openingCents += item.account.openingCents;
+      totals.incomeCents += item.incomeCents;
+      totals.expenseCents += item.expenseCents;
+      totals.balanceCents += item.balanceCents;
+    }
+    const excluded = state.accounts.length - details.length;
+    return `${balanceFormula(totals, 'Saldi di partenza dei conti inclusi')}
+      ${excluded ? `<p class="balance-detail-note">Conti esclusi dal totale: ${excluded}.</p>` : ''}
+      <section class="balance-detail-section"><h3>Conto per conto</h3>${details.map(item => `<details class="balance-detail-account"><summary><span>${esc(item.account.name)}</span><strong>${amount(item.balanceCents)}</strong></summary>${accountExplanation(item)}</details>`).join('')}</section>`;
+  }
+  function monthExplanation(state, month, date, verifiedOnly = false) {
+    const original = entryFor(state, month);
+    const entry = verifiedOnly ? original : entryFor(historyState(state, date), month);
+    if (entry.balanceCents === null) return '<p class="balance-detail-note">Nessun saldo disponibile per questo mese.</p>';
+    const live = month === date.slice(0, 7) && state.accounts.some(account => !account.archived) && Ledger.totalBalance(state) === entry.balanceCents;
+    const stamp = entry.trackedAt || entry.verifiedAt;
+    const label = live ? 'Saldo aggiornato del mese' : entry.tracked ? 'Ultimo saldo del mese' : entry.verifiedAt ? 'Saldo verificato' : 'Saldo registrato';
+    const canShowAccounts = original.balanceCents === entry.balanceCents && original.accountBalances;
+    return `<div class="balance-detail-reading"><span>${label}${stamp ? `<small>${balanceStamp(stamp)}</small>` : ''}</span><strong>${amount(entry.balanceCents)}</strong></div>
+      ${original.balanceCents !== null && original.balanceCents !== entry.balanceCents ? `<p class="balance-detail-note">Ultima verifica del mese: ${amount(original.balanceCents)} · Differenza: ${signedAmount(entry.balanceCents - original.balanceCents)}</p>` : ''}
+      ${live ? totalExplanation(state) : canShowAccounts ? `<ul class="balance-detail-list">${original.accountBalances.map(row => `<li><strong>${esc(row.name)}</strong><b>${amount(row.balanceCents)}</b></li>`).join('')}</ul>` : '<p class="balance-detail-note">Per questo mese è disponibile il saldo complessivo.</p>'}`;
+  }
+  function openBalanceExplanation(action, id, month) {
+    const state = getState();
+    let subject = action === 'explain-total' ? 'Totale dei conti' : 'Patrimonio totale';
+    let markup;
+    if (action === 'explain-account') {
+      const details = Ledger.accountBalanceDetails(state, id);
+      subject = details.account.name;
+      markup = `${details.account.archived ? '<p class="balance-detail-note">Conto escluso dal patrimonio totale.</p>' : ''}${accountExplanation(details)}`;
+    } else if (action === 'explain-month') {
+      subject = monthLabel(month);
+      markup = monthExplanation(state, month, today());
+    } else if (action === 'explain-portfolio' && !state.accounts.some(account => !account.archived)) {
+      const entry = goalPlan(state, today()).last;
+      subject = 'Ultimo saldo verificato';
+      markup = entry ? monthExplanation(state, entry.month, today(), true) : '<p class="balance-detail-note">Aggiungi un conto o registra un saldo mensile per vedere il dettaglio.</p>';
+    } else {
+      markup = totalExplanation(state);
+    }
+    $('#balance-detail-content').innerHTML = `<p class="balance-detail-subject">${esc(subject)}</p>${markup}`;
+    $('#balance-detail-dialog').showModal();
+  }
   function openAccount(id = null) {
     editing = id ? getState().accounts.find(account => account.id === id) : null;
     editingRevision = getState().revision;
@@ -113,6 +195,10 @@ export function createAccountsUi({ getState, getOwner, money, persist, render, t
     const button = event.target.closest('[data-ledger]'); if (!button || !getOwner()) return;
     const action = button.dataset.ledger, id = button.dataset.id;
     try {
+      if (['explain-account', 'explain-total', 'explain-portfolio', 'explain-month'].includes(action)) {
+        openBalanceExplanation(action, id, button.dataset.month);
+        return;
+      }
       if (action === 'new-account' || action === 'edit-account') openAccount(id);
       if (action === 'new-movement') {
         const active = getState().accounts.filter(account => !account.archived);

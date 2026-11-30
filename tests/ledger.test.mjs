@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { emptyState, validateState, setEntry } from '../public/model.js';
+import { emptyState, validateState, setEntry, reconcileMonthly } from '../public/model.js';
 import * as L from '../public/ledger.js';
 import { mergeArchives, samePayload } from '../public/sync-merge.js';
 import { accountsMarkup } from '../public/accounts-ui.js';
@@ -92,4 +92,69 @@ test('account names and transaction descriptions are escaped and values obey pri
   const html = accountsMarkup(state, () => '••••', { full: true });
   assert.ok(html.includes('&lt;script&gt;')); assert.ok(html.includes('&lt;img'));
   assert.ok(!html.includes('<img')); assert.ok(!html.includes('1974')); assert.ok(html.includes('••••'));
+});
+
+const openedAt = '2026-11-13T12:00:00.000Z';
+const replaceFineco = (state, openingCents, openingAt = openedAt) => L.setAccount(state, {
+  ...state.accounts.find(account => account.id === fineco.id), openingCents, openingAt
+});
+
+test('balance details show the correction once and count only later active movements', () => {
+  const transaction = (hour, amountCents, extras = {}) => ({ ...payment, id: crypto.randomUUID(),
+    amountCents, occurredAt: `2026-11-13T${hour}:00:00.000Z`, source: 'manual', ...extras });
+  const original = L.addTransaction(initial(), payment);
+  let state = replaceFineco(original, 190000);
+  const currentIncome = transaction('13', 10000), currentExpense = transaction('14', -2000);
+  for (const item of [currentExpense, currentIncome, transaction('12', -600), transaction('15', -5000, { voided: true }),
+    transaction('16', -7000, { accountId: revolut.id })]) state = L.addTransaction(state, item);
+
+  const details = L.accountBalanceDetails(state, fineco.id);
+  assert.equal(details.account.balanceCorrections.length, 1);
+  const { id, ...event } = details.account.balanceCorrections[0];
+  assert.match(id, /^[0-9a-f-]{36}$/);
+  assert.deepEqual(event, { recordedAt: openedAt, effectiveAt: openedAt, beforeCents: 197450, afterCents: 190000, source: 'manual' });
+  assert.deepEqual({ ...details, account: undefined }, { account: undefined, incomeCents: 10000, expenseCents: 2000,
+    balanceCents: 198000, includedCount: 2, alreadyIncludedCount: 2, voidedCount: 1, recentMovements: [currentExpense, currentIncome] });
+  assert.equal(details.balanceCents, L.accountBalance(state, fineco.id));
+  assert.deepEqual(validateState(JSON.parse(JSON.stringify(state))), state);
+  assert.equal(original.accounts.find(account => account.id === fineco.id).balanceCorrections, undefined);
+
+  const metaOnly = L.setAccount(state, { ...details.account, name: 'Fineco ridenominato', archived: true });
+  assert.deepEqual(L.accountBalanceDetails(metaOnly, fineco.id).account.balanceCorrections, details.account.balanceCorrections);
+});
+
+test('a verification records the difference at its effective date and leaves later movements in the balance', () => {
+  const recordedAt = '2026-11-13T14:00:00.000Z';
+  const later = { ...payment, id: crypto.randomUUID(), amountCents: 6000, occurredAt: '2026-11-13T13:00:00.000Z', source: 'manual' };
+  const state = L.addTransaction(L.addTransaction(initial(), payment), later);
+  const balances = [{ accountId: fineco.id, balanceCents: 195000 }, { accountId: revolut.id, balanceCents: 50000 }];
+  const verified = reconcileMonthly(state, { month: '2026-11', verifiedAt: openedAt, balances }, recordedAt);
+  const details = L.accountBalanceDetails(verified, fineco.id);
+  assert.equal(details.balanceCents, 201000);
+  assert.equal(details.account.balanceCorrections.length, 1);
+  const { id, ...event } = details.account.balanceCorrections[0];
+  assert.deepEqual(event, { recordedAt, effectiveAt: openedAt, beforeCents: 197450, afterCents: 195000, source: 'monthly' });
+  assert.equal(L.accountBalanceDetails(verified, revolut.id).account.balanceCorrections, undefined);
+  const older = reconcileMonthly(verified, { month: '2026-11', verifiedAt: '2026-11-13T11:00:00.000Z', balances }, recordedAt);
+  assert.deepEqual(L.accountBalanceDetails(older, fineco.id), details);
+});
+
+test('sync keeps the accepted correction branch and preserves known history when an old client omits it', () => {
+  const base = replaceFineco(initial(), 185000);
+  const local = replaceFineco(base, 195000, '2026-11-13T13:00:00.000Z');
+  const remote = replaceFineco(base, 180000, '2026-11-13T14:00:00.000Z');
+  const history = state => L.accountBalanceDetails(state, fineco.id).account.balanceCorrections;
+  const conflict = mergeArchives(base, local, remote);
+  assert.deepEqual(conflict.conflicts.map(item => item.path), [`accounts.${fineco.id}.checkpoint`]);
+  assert.deepEqual(history(conflict.payload), history(local));
+  assert.deepEqual(history(mergeArchives(base, local, remote, 'remote').payload), history(remote));
+
+  const oldClient = { ...base, accounts: base.accounts.map(({ balanceCorrections, ...row }) => row.id === fineco.id
+    ? { ...row, openingCents: 178000, openingAt: '2026-11-13T15:00:00.000Z' } : row) };
+  const merged = mergeArchives(base, base, oldClient);
+  assert.deepEqual(merged.conflicts, []);
+  assert.equal(L.accountBalance(merged.payload, fineco.id), 178000);
+  assert.deepEqual(history(merged.payload), history(base));
+  const omittedOnly = { ...base, accounts: base.accounts.map(({ balanceCorrections, ...row }) => row) };
+  assert.ok(samePayload(mergeArchives(base, base, omittedOnly).payload, base));
 });

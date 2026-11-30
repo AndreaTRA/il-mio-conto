@@ -1,5 +1,5 @@
 /** Pure domain logic. Monetary values are integer cents; missing is null. */
-import { validateLedger, isInstant, totalBalance } from './ledger.js';
+import { validateLedger, isInstant, totalBalance, replaceCheckpoint } from './ledger.js';
 export const SCHEMA_VERSION = 3;
 export class ArchiveUpdateRequiredError extends Error {
   constructor() { super('Aggiorna Flowly su questo dispositivo per leggere i conti sincronizzati. I tuoi dati sono conservati.'); this.updateRequired = true; }
@@ -235,7 +235,9 @@ export function reconcileMonthly(state, { month, verifiedAt, balances, note = ''
   cleanMonthlySnapshot(entry);
   draft.accounts = draft.accounts.map(account => {
     const row = accountBalances.find(item => item.accountId === account.id);
-    return row && verifiedAt >= account.openingAt ? { ...account, openingCents: row.balanceCents, openingAt: verifiedAt } : account;
+    return row && verifiedAt >= account.openingAt ? replaceCheckpoint(draft, account, {
+      openingCents: row.balanceCents, openingAt: verifiedAt, source: 'monthly', recordedAt: now
+    }) : account;
   });
   return setEntry(draft, entry);
 }

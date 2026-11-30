@@ -6,7 +6,7 @@ import { initializePwa, checkForAppUpdate, isInstalled } from './pwa.js';
 import { cloud, onCloudChange, initializeCloud, sendCode, verifyCode, verifyEmailLink, takeRedirectSession, acceptRedirectSession, session, signIn, requestPasswordRecovery, verifyRecoveryLink, resetPassword, register, requireApproved, manageAccounts, updateProfile, changeEmail } from './cloud.js';
 import { samePayload, sameIdentity } from './sync-merge.js';
 import { createAuthUi } from './auth-ui.js';
-import { createAccountsUi } from './accounts-ui.js';
+import { balanceDetailsButton, balanceDetailsIcon, createAccountsUi } from './accounts-ui.js';
 import { walletLinks } from './cloud.js';
 import { createMonthlyUi } from './monthly-ui.js';
 import { initializeCalendarUi } from './calendar-ui.js';
@@ -69,7 +69,7 @@ let pendingArchiveRefresh = false;
 const authUi = createAuthUi({ root: $('#auth-root'), signIn, register, recover: requestPasswordRecovery, verifyLink: verifyRecoveryLink, resetPassword, onAuthenticated: openAuthenticatedArchive });
 authUi.show('loading');
 const dirtyForms = new Set();
-const accountsUi = createAccountsUi({ getState: () => state, getOwner: () => accessGranted ? currentUser?.id : null, money, persist, render, toast, confirmAction, walletLinks,
+const accountsUi = createAccountsUi({ getState: () => state, getOwner: () => accessGranted ? currentUser?.id : null, today: todayDate, numbersVisible: () => numbersVisible, money, persist, render, toast, confirmAction, walletLinks,
   synchronize: async () => { await cloud.trigger(); if (cloud.status.phase !== 'synced') throw new Error(cloud.status.error || 'Sincronizza il conto prima di creare il codice.'); state = await Storage.load(); }
 });
 const monthlyUi = createMonthlyUi({ getState: () => state, getOwner: () => accessGranted ? currentUser?.id : null, money, persist, toast, onSaved: month => { tableYear = Number(month.slice(0, 4)); chartYear = String(tableYear); render(); } });
@@ -186,7 +186,7 @@ function row(entry, history, withNotes) {
   const balanceDate = entry.tracked ? `Aggiornato · ${entryAsOf(entry)}` : entry.verifiedAt ? entryAsOf(entry) : shortDate(entry.month);
   const action = entry.tracked ? 'Verifica' : entry.balanceCents === null ? 'Inserisci' : 'Modifica';
   return `<tr><td><span class="table-month">${esc(monthLabel(entry.month))}</span><span class="table-date">${balanceDate}</span></td>
-    <td class="amount ${entry.balanceCents === null ? 'missing' : ''}">${entry.balanceCents === null ? '<span aria-label="Saldo non inserito">Da inserire</span>' : money(entry.balanceCents)}</td>
+    <td class="amount ${entry.balanceCents === null ? 'missing' : ''}">${entry.balanceCents === null ? '<span aria-label="Saldo non inserito">Da inserire</span>' : balanceDetailsButton({ amount: money(entry.balanceCents), label: `Saldo di ${monthLabel(entry.month)}`, action: 'explain-month', month: entry.month, className: 'table-balance-trigger' })}</td>
     <td class="amount ${color(delta)}">${signed(delta)}${withNotes ? `<span class="table-date ${color(delta)}">${delta === null ? '' : signedRate(rate)}</span>` : ''}</td>
     ${withNotes ? `<td><span class="row-note" title="${esc(entry.note)}">${esc(entry.note) || 'Nessuna nota'}</span></td>` : ''}
     <td class="amount"><button class="edit-button" data-edit="${entry.month}">${action}<span class="sr-only"> ${esc(monthLabel(entry.month))}</span></button></td></tr>`;
@@ -227,7 +227,7 @@ function chart(summary, { primary = false } = {}) {
 }
 function dashboardAccounts() {
   const active=state.accounts.filter(a=>!a.archived);
-  return `<section class="panel host-accounts"><div class="section-top"><h2>I tuoi conti</h2><a href="#conti" class="panel-more" aria-label="Apri tutti i conti">···</a></div><div class="host-account-list">${active.slice(0,3).map((a,i)=>`<a class="host-account" href="#conti/${a.id}"><span class="bank-avatar tone-${i%4}" aria-hidden="true">${esc([...a.name][0].toLocaleUpperCase('it-IT'))}</span><div><strong>${esc(a.name)}</strong><small>Conto in euro</small><span class="account-status">Incluso nel totale</span></div><b>${money(Ledger.accountBalance(state,a.id))}</b></a>`).join('') || '<div class="compact-empty"><p>Il tuo denaro, conto per conto.</p><span>Aggiungi un conto per iniziare.</span></div>'}</div><button class="button primary full" data-ledger="new-account">Aggiungi conto</button>${active.length>3?`<a class="text-link account-extra" href="#conti">Altri ${active.length-3} conti →</a>`:''}</section>`;
+  return `<section class="panel host-accounts"><div class="section-top"><h2>I tuoi conti</h2><a href="#conti" class="panel-more" aria-label="Apri tutti i conti">···</a></div><div class="host-account-list">${active.slice(0,3).map((a,i)=>`<div class="host-account"><a class="host-account-link" href="#conti/${a.id}"><span class="bank-avatar tone-${i%4}" aria-hidden="true">${esc([...a.name][0].toLocaleUpperCase('it-IT'))}</span><div><strong>${esc(a.name)}</strong><small>Conto in euro</small><span class="account-status">Incluso nel totale</span></div></a>${balanceDetailsButton({ amount: money(Ledger.accountBalance(state, a.id)), label: `Saldo di ${a.name}`, id: a.id })}</div>`).join('') || '<div class="compact-empty"><p>Il tuo denaro, conto per conto.</p><span>Aggiungi un conto per iniziare.</span></div>'}</div><button class="button primary full" data-ledger="new-account">Aggiungi conto</button>${active.length>3?`<a class="text-link account-extra" href="#conti">Altri ${active.length-3} conti →</a>`:''}</section>`;
 }
 function dashboardMovements() {
   const movements=state.transactions.slice().reverse().slice(0,4);
@@ -294,7 +294,7 @@ function overview(summary) {
     : chart(summary, {primary:true}) + dashboardAccounts() + dashboardMovements() + dashboardActions(summary) + dashboardGoal(summary);
   const insights = chart(summary) + (phone ? '' : allocation);
   return heading('IL TUO SPAZIO', 'Panoramica', 'Il tuo patrimonio, mese dopo mese.', `<div class="heading-actions">${periodSelect({primary:true})}<button class="button secondary" data-action="export" aria-label="Esporta backup"><span aria-hidden="true">↑</span><span class="export-label">Esporta</span></button></div>`) +
-    `<div class="mobile-balance-summary"><span>${summary.plan.usesAccounts ? 'Patrimonio totale' : 'Ultimo saldo verificato'}</span><strong>${money(summary.plan.balanceCents)}</strong></div><div class="host-dashboard">${panels}</div><div class="insights-heading"><h2>Il quadro completo</h2><span>Saldi correnti e storico mensile</span></div>${statsMarkup(summary)}<div class="host-insights">${insights}</div><section class="panel table-panel"><div class="table-intro"><div><h2>Gli ultimi saldi</h2><p>L’ultimo saldo disponibile per ogni mese.</p></div><a class="text-link" href="#saldi">Vedi tutti →</a></div>${summary.recorded.length?monthlyTable(summary.recorded.slice(-4).reverse(), summary.history):'<p class="empty-state">Nessun saldo registrato. Aggiungi un conto e verifica i saldi per iniziare.</p>'}</section>`;
+    `<button type="button" class="mobile-balance-summary" data-ledger="explain-portfolio" aria-haspopup="dialog"><span>${summary.plan.usesAccounts ? 'Patrimonio totale' : 'Ultimo saldo verificato'}</span><span class="mobile-balance-amount"><strong>${money(summary.plan.balanceCents)}</strong>${balanceDetailsIcon}</span></button><div class="host-dashboard">${panels}</div><div class="insights-heading"><h2>Il quadro completo</h2><span>Saldi correnti e storico mensile</span></div>${statsMarkup(summary)}<div class="host-insights">${insights}</div><section class="panel table-panel"><div class="table-intro"><div><h2>Gli ultimi saldi</h2><p>L’ultimo saldo disponibile per ogni mese.</p></div><a class="text-link" href="#saldi">Vedi tutti →</a></div>${summary.recorded.length?monthlyTable(summary.recorded.slice(-4).reverse(), summary.history):'<p class="empty-state">Nessun saldo registrato. Aggiungi un conto e verifica i saldi per iniziare.</p>'}</section>`;
 }
 function balances(summary) {
   const entries = Model.monthsForYear(tableYear).map(month => Model.entryFor(summary.history, month));
@@ -465,7 +465,7 @@ function render() {
   content.innerHTML = ({ panoramica: overview, saldi: balances, obiettivo: goal, notifiche: notificationsView, backup, account: accountView, movimenti: () => heading('ATTIVITÀ', 'Movimenti', 'Ogni entrata e uscita, al posto giusto.', '<button class="button primary" data-ledger="new-movement">Aggiungi movimento</button>') + accountsUi.markup(true, true), conti: () => heading('IL TUO DENARO', esc(accountsUi.selectedAccount()?.name || 'Conti e movimenti'), accountsUi.selectedAccount() ? 'Saldo e movimenti del conto selezionato.' : 'Saldi separati, un unico totale.', '<button class="button primary" data-ledger="new-account">Aggiungi conto</button>') + allocationMarkup(state, money, numbersVisible) + accountsUi.markup(true) }[view])(summary);
   content.insertAdjacentHTML('afterbegin', `<nav class="mobile-utilities" aria-label="Altre sezioni"><a href="#notifiche" ${view === 'notifiche' ? 'aria-current="page"' : ''}>Notifiche${summary.reminders.length ? ` · ${summary.reminders.length}` : ''}</a><a href="#backup" ${view === 'backup' ? 'aria-current="page"' : ''}>Backup e dispositivi</a><a href="#account" ${view === 'account' ? 'aria-current="page"' : ''}>Account</a></nav>`);
   const currentBalance = numbersVisible ? summary.plan.balanceCents : null;
-  $('#header-balance').innerHTML = `<span>Patrimonio totale</span><strong class="balance-digits">${money(summary.plan.balanceCents)}</strong>`;
+  $('#header-balance').innerHTML = `<span>${summary.plan.usesAccounts ? 'Patrimonio totale' : 'Ultimo saldo verificato'}</span><strong class="balance-digits">${money(summary.plan.balanceCents)}</strong>${balanceDetailsIcon}`;
   const balanceNode = $('#header-balance strong');
   if (currentBalance !== null && lastAnimatedBalance !== null && currentBalance !== lastAnimatedBalance && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
     const from = lastAnimatedBalance, start = performance.now();
