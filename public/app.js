@@ -205,8 +205,33 @@ function dashboardActions(summary) {
   const reminders=summary.reminders.slice(0,3), syncAttention=['error','conflict','pending','update-required'].includes(cloud.status.phase);
   return `<section class="panel host-actions"><div class="section-top"><h2>Da completare</h2><a href="#notifiche" class="text-link">Vedi tutte</a></div><div class="host-action-list">${reminders.map(item=>`<button class="host-action" data-verify-month="${item.month}"><span class="action-avatar" aria-hidden="true">▤</span><span><strong>Verifica ${esc(monthLabel(item.month))}</strong><small>${item.overdue?'Saldo mensile da verificare':`Entro il ${dateLabel(item.dueDate)}`}</small></span><span class="action-arrow" aria-hidden="true">›</span></button>`).join('')}${needsGoalSetup()?'<a class="host-action" href="#obiettivo"><span class="action-avatar" aria-hidden="true">◎</span><span><strong>Scegli il tuo obiettivo</strong><small>Imposta importo e scadenza</small></span><span class="action-arrow">›</span></a>':''}${syncAttention?'<a class="host-action" href="#backup"><span class="action-avatar" aria-hidden="true">↻</span><span><strong>Controlla sincronizzazione</strong><small>Ci sono aggiornamenti in attesa</small></span><span class="action-arrow">›</span></a>':''}${!reminders.length&&!syncAttention&&!needsGoalSetup()?'<div class="compact-empty"><span class="all-clear" aria-hidden="true">✓</span><p>Tutto aggiornato</p><span>Non ci sono verifiche in sospeso.</span></div>':''}</div>${summary.reminders.length>3?`<a href="#notifiche" class="text-link action-extra">Altre ${summary.reminders.length-3} verifiche →</a>`:''}</section>`;
 }
+function monthlyGoalStatus(goal) {
+  const { differenceCents, accountsChanged, baselineCents, previousMonth, month, savedCents } = goal;
+  if (differenceCents > 0) return `${money(differenceCents)} sopra la quota`;
+  if (differenceCents < 0) return `${money(-differenceCents)} sotto la quota`;
+  if (differenceCents === 0) return 'Quota del mese raggiunta';
+  if (accountsChanged) return 'Servono i saldi del mese scorso per gli stessi conti.';
+  if (baselineCents === null) return previousMonth ? `Registra il saldo di ${monthLabel(previousMonth)} per il confronto.` : 'Serve un saldo del mese precedente.';
+  if (savedCents === null) return `Registra il saldo di ${monthLabel(month)} per il confronto.`;
+  return 'La scadenza del traguardo è trascorsa.';
+}
 function dashboardGoal(summary) {
-  return `<section class="panel host-goal"><div class="section-top"><h2>Il tuo obiettivo</h2><a href="#obiettivo" class="panel-more" aria-label="Gestisci obiettivo">···</a></div>${numbersVisible&&summary.progress!==null?`<div class="goal-ring-layout">${chartMarkup('goal','Avanzamento del tuo obiettivo finanziario')}<div class="goal-ring-center"><strong>${pct(summary.progress)}</strong><small>raggiunto</small></div></div>`:numbersVisible?'<div class="compact-empty"><p>Il tuo prossimo traguardo</p><span>Imposta un obiettivo e registra un saldo.</span></div>':'<div class="goal-concealed">••••<small>Avanzamento nascosto</small></div>'}<div class="goal-figures"><span>Traguardo<strong>${money(state.settings.targetCents)}</strong></span><span>Da raggiungere<strong>${money(summary.gap)}</strong></span></div><div class="goal-monthly"><span>Da mettere da parte<strong>${money(summary.plan.monthlyCents)}<small> / mese</small></strong></span><a href="#obiettivo" aria-label="Apri il piano dell’obiettivo">↗</a></div><p class="goal-deadline">${state.settings.deadline?deadlineLabel():'Scadenza da scegliere'}</p></section>`;
+  const goal = summary.monthlyGoal;
+  const month = summary.plan.today.slice(0, 7);
+  const monthlyRing = goal ? `<div class="goal-ring-layout">
+    ${goal.progress === null ? '<div class="goal-ring-track" aria-hidden="true"></div>' : chartMarkup('goal', 'Avanzamento verso la quota di questo mese')}
+    <div class="goal-ring-center"><small>Risparmio netto</small><strong>${goal.savedCents === null ? '—' : money(goal.savedCents)}</strong></div>
+  </div>` : '<div class="goal-concealed">••••<small>Avanzamento nascosto</small></div>';
+  return `<section class="panel host-goal">
+    <div class="section-top"><h2>Il tuo obiettivo</h2><a href="#obiettivo" class="panel-more" aria-label="Gestisci obiettivo">···</a></div>
+    <p class="goal-month-caption">Obiettivo mensile · ${monthLabel(month)}</p>
+    ${monthlyRing}
+    <div class="goal-monthly"><span>Da mettere da parte questo mese<strong>${money(goal?.targetCents)}</strong></span><a href="#obiettivo" aria-label="Apri il piano dell’obiettivo">↗</a></div>
+    ${goal ? `<p class="goal-month-status ${color(goal.differenceCents)}">${monthlyGoalStatus(goal)}</p>` : ''}
+    ${goal?.savedCents != null ? `<p class="goal-month-basis">Rispetto al saldo registrato di ${monthLabel(goal.previousMonth)}</p>` : ''}
+    <div class="goal-figures"><span>Traguardo<strong>${money(state.settings.targetCents)}</strong></span><span>Da raggiungere<strong>${money(summary.gap)}</strong></span></div>
+    <p class="goal-deadline">${numbersVisible && summary.progress !== null ? `${pct(summary.progress)} del traguardo · ` : ''}${state.settings.deadline ? deadlineLabel() : 'Scadenza da scegliere'}</p>
+  </section>`;
 }
 function overview(summary) {
   const phone = window.matchMedia('(max-width: 560px)').matches;
@@ -376,6 +401,7 @@ function render() {
   summary.yearGrowth = Model.currentYearGrowth(state, planDate);
   summary.gap = summary.plan.missingCents;
   summary.progress = Model.hasGoal(state) && summary.plan.balanceCents !== null ? summary.plan.balanceCents / state.settings.targetCents : null;
+  if (view === 'panoramica' && numbersVisible) summary.monthlyGoal = Model.monthlyGoalProgress(state, summary.plan);
   summary.reminders = Model.balanceReminders(state, planDate);
   updateNotificationBadge(summary.reminders);
   if (accountProfile?.is_admin && managedUsers === null && !usersLoading && !usersError) queueMicrotask(loadUsers);

@@ -72,7 +72,7 @@ export function allocationOption(accounts,{money=defaultMoney,reduced=false}={})
 }
 export function goalOption(progress,{reduced=false}={}) {
   const value=Math.max(0,Math.min(1,progress));
-  return {...commonOption(reduced),color:['#6ab69d','#303c37'],tooltip:{...commonOption(reduced).tooltip,trigger:'item',formatter:p=>`${esc(p.name)}: ${(p.value*100).toLocaleString('it-IT',{maximumFractionDigits:1})}%`},series:[{id:'goal-progress',type:'pie',radius:['77%','91%'],silent:false,label:{show:false},labelLine:{show:false},startAngle:90,emphasis:{scale:false},data:[{name:'Raggiunto',value:value,itemStyle:{borderRadius:8}},{name:'Da raggiungere',value:1-value}]}]};
+  return {...commonOption(reduced),color:['#6ab69d','#303c37'],tooltip:{...commonOption(reduced).tooltip,trigger:'item',formatter:p=>`${esc(p.name)}: ${(p.value*100).toLocaleString('it-IT',{maximumFractionDigits:1})}%`},series:[{id:'goal-progress',type:'pie',radius:['77%','91%'],silent:false,label:{show:false},labelLine:{show:false},startAngle:90,emphasis:{scale:false},data:[{name:'Quota mensile raggiunta',value:value,itemStyle:{borderRadius:8}},{name:'Quota mensile restante',value:1-value}]}]};
 }
 
 const instances=new Map();
@@ -91,7 +91,10 @@ export function mountCharts(root,{state,summary,entries,visible,mode='bar'}) {
     const {node,chart}=item,compact=node.clientWidth<500;
     let option, labels;
     if(kind==='allocation') {option=allocationOption(accounts,{reduced});labels=accounts.map(a=>`${a.name}: ${defaultMoney(a.balance)}`);}
-    else if(kind==='goal') {option=goalOption(summary.progress??0,{reduced});labels=[`Raggiunto: ${((summary.progress??0)*100).toLocaleString('it-IT',{maximumFractionDigits:1})}%`,`Da raggiungere: ${(Math.max(0,1-(summary.progress??0))*100).toLocaleString('it-IT',{maximumFractionDigits:1})}%`];}
+    else if(kind==='goal') {
+      option=goalOption(summary.monthlyGoal.progress,{reduced});
+      labels=option.series[0].data.map(({name,value})=>`${name}: ${(value*100).toLocaleString('it-IT',{maximumFractionDigits:1})}%`);
+    }
     else {option=historyOption(entries,{mode:kind==='monthly'?mode:'line',compact,reduced,spark:kind==='spark'});labels=entries.map(e=>`${monthName(e.month)}: ${e.balanceCents===null?'Non registrato':defaultMoney(e.balanceCents)}`);}
     if(!option){item.observer.disconnect();chart.dispose();instances.delete(kind);node.remove();continue;}
     item.labels=labels;

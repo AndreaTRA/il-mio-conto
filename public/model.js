@@ -165,6 +165,37 @@ export function goalPlan(state, today) {
     monthlyCents: missingCents === null ? null : missingCents === 0 ? 0 : monthsLeft ? Math.ceil(missingCents / monthsLeft) : null,
     deadlinePassed: today > state.settings.deadline && missingCents !== null && missingCents > 0 };
 }
+
+/** Compare the same accounts against the preceding month's recorded balances. */
+export function monthlyGoalProgress(state, plan) {
+  const month = plan.today.slice(0, 7);
+  const previousMonth = monthIndex(month) > 12 ? shiftMonth(month, -1) : null;
+  const previous = previousMonth ? entryFor(state, previousMonth) : null;
+  const current = entryFor(state, month);
+  let baselineCents = previous?.balanceCents ?? null;
+  const currentCents = plan.usesAccounts ? plan.balanceCents : current.balanceCents;
+  let accountsChanged = false;
+
+  if (previous?.accountBalances) {
+    const previousBalances = new Map(previous.accountBalances.map(row => [row.accountId, row.balanceCents]));
+    if (plan.usesAccounts) {
+      const active = state.accounts.filter(account => !account.archived);
+      accountsChanged = active.some(account => !previousBalances.has(account.id));
+      if (!accountsChanged) baselineCents = active.reduce((sum, account) => sum + previousBalances.get(account.id), 0);
+    } else if (current.accountBalances) {
+      accountsChanged = current.accountBalances.length !== previousBalances.size || current.accountBalances.some(row => !previousBalances.has(row.accountId));
+    }
+  }
+  if (accountsChanged) baselineCents = null;
+
+  const months = hasGoal(state) ? remainingMonths(month, state.settings.deadline) : 0;
+  const targetCents = baselineCents === null || !months ? null : Math.ceil(Math.max(0, state.settings.targetCents - baselineCents) / months);
+  const savedCents = baselineCents === null || currentCents === null ? null : currentCents - baselineCents;
+  const differenceCents = savedCents === null || targetCents === null ? null : savedCents - targetCents;
+  const progress = differenceCents === null ? null : targetCents > 0 ? savedCents / targetCents : Number(savedCents >= 0);
+
+  return { month, previousMonth, baselineCents, savedCents, targetCents, differenceCents, progress, accountsChanged };
+}
 export const reminderDay = state => state.settings.reminderDay ?? 1;
 export function reminderDate(month, day) {
   if (!isMonth(month) || !Number.isInteger(day) || day < 1 || day > 31) throw new Error('Data del promemoria non valida.');
