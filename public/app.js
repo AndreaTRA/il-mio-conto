@@ -26,6 +26,8 @@ const euro = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR'
 const percent = new Intl.NumberFormat('it-IT', { style: 'percent', maximumFractionDigits: 1 });
 let numbersVisible = false;
 let visibilityPreferenceWrite = Promise.resolve();
+let goalView = 'monthly';
+let goalViewPreferenceWrite = Promise.resolve();
 const concealed = '••••';
 const money = value => !numbersVisible ? concealed : value == null ? 'Non disponibile' : euro.format(value / 100);
 const pct = value => !numbersVisible ? concealed : value == null ? 'n.d.' : percent.format(value);
@@ -80,7 +82,7 @@ function lockAccess() {
   disposeCharts();
   $('#header-balance').replaceChildren(); $('#header-profile-name').textContent = 'Il tuo account';
   accountsUi.reset();
-  numbersVisible = false; lastAnimatedBalance = null;
+  numbersVisible = false; goalView = 'monthly'; lastAnimatedBalance = null;
   accessGranted = false; currentUser = null; accountProfile = null; managedUsers = null; $('#app-shell').hidden = true;
   document.querySelectorAll('dialog[open]').forEach(dialog => dialog.close());
   content.replaceChildren(); $('#sidebar-accounts-list').replaceChildren(); dirtyForms.clear();
@@ -105,8 +107,13 @@ async function openAuthenticatedArchive() {
   await cloud.initialize({ autoLink: true });
   if (!await session()) throw new Error(cloud.status.error || 'Accedi di nuovo per aprire il tuo archivio.');
   state = await Storage.load();
-  await visibilityPreferenceWrite;
-  numbersVisible = (await Storage.readMeta('numbers-visible:' + active.user.id)) === true;
+  await Promise.all([visibilityPreferenceWrite, goalViewPreferenceWrite]);
+  const [showNumbers, savedGoalView] = await Promise.all([
+    Storage.readMeta('numbers-visible:' + active.user.id),
+    Storage.readMeta('goal-view:' + active.user.id)
+  ]);
+  numbersVisible = showNumbers === true;
+  goalView = savedGoalView === 'total' ? 'total' : 'monthly';
   accessGranted = true;
   authUi.hide(); $('#app-shell').hidden = false;
   history.replaceState(null, '', location.pathname + location.search + '#panoramica');
@@ -216,21 +223,39 @@ function monthlyGoalStatus(goal) {
   return 'La scadenza del traguardo è trascorsa.';
 }
 function dashboardGoal(summary) {
+  const monthly = goalView === 'monthly';
   const goal = summary.monthlyGoal;
   const month = summary.plan.today.slice(0, 7);
+  const figures = `<div class="goal-figures"><span>Traguardo<strong>${money(state.settings.targetCents)}</strong></span><span>Da raggiungere<strong>${money(summary.gap)}</strong></span></div>`;
+  const planLink = '<a href="#obiettivo" aria-label="Apri il piano dell’obiettivo">↗</a>';
+  const hiddenRing = '<div class="goal-concealed">••••<small>Avanzamento nascosto</small></div>';
+  const deadline = state.settings.deadline ? deadlineLabel() : 'Scadenza da scegliere';
   const monthlyRing = goal ? `<div class="goal-ring-layout">
     ${goal.progress === null ? '<div class="goal-ring-track" aria-hidden="true"></div>' : chartMarkup('goal', 'Avanzamento verso la quota di questo mese')}
     <div class="goal-ring-center"><small>Risparmio netto</small><strong>${goal.savedCents === null ? '—' : money(goal.savedCents)}</strong></div>
-  </div>` : '<div class="goal-concealed">••••<small>Avanzamento nascosto</small></div>';
-  return `<section class="panel host-goal">
+  </div>` : hiddenRing;
+  const totalRing = !numbersVisible ? hiddenRing : summary.progress === null
+    ? '<div class="compact-empty"><p>Il tuo prossimo traguardo</p><span>Registra un saldo per vedere l’avanzamento.</span></div>'
+    : `<div class="goal-ring-layout">${chartMarkup('goal', 'Avanzamento verso il traguardo finale')}<div class="goal-ring-center"><strong>${pct(summary.progress)}</strong><small>del traguardo</small></div></div>`;
+  return `<section class="panel host-goal ${monthly ? 'goal-view-monthly' : 'goal-view-total'}">
     <div class="section-top"><h2>Il tuo obiettivo</h2><a href="#obiettivo" class="panel-more" aria-label="Gestisci obiettivo">···</a></div>
-    <p class="goal-month-caption">Obiettivo mensile · ${monthLabel(month)}</p>
-    ${monthlyRing}
-    <div class="goal-monthly"><span>Da mettere da parte questo mese<strong>${money(goal?.targetCents)}</strong></span><a href="#obiettivo" aria-label="Apri il piano dell’obiettivo">↗</a></div>
-    ${goal ? `<p class="goal-month-status ${color(goal.differenceCents)}">${monthlyGoalStatus(goal)}</p>` : ''}
-    ${goal?.savedCents != null ? `<p class="goal-month-basis">Rispetto al saldo registrato di ${monthLabel(goal.previousMonth)}</p>` : ''}
-    <div class="goal-figures"><span>Traguardo<strong>${money(state.settings.targetCents)}</strong></span><span>Da raggiungere<strong>${money(summary.gap)}</strong></span></div>
-    <p class="goal-deadline">${numbersVisible && summary.progress !== null ? `${pct(summary.progress)} del traguardo · ` : ''}${state.settings.deadline ? deadlineLabel() : 'Scadenza da scegliere'}</p>
+    <button type="button" class="goal-view-toggle" id="goal-view-toggle" role="switch" aria-label="Vista mensile" aria-checked="${monthly}" aria-controls="goal-view-content">
+      <span aria-hidden="true">Traguardo</span><span class="goal-view-track" aria-hidden="true"></span><span aria-hidden="true">Mensile</span>
+    </button>
+    <div id="goal-view-content">${monthly ? `
+      <p class="goal-month-caption">Obiettivo mensile · ${monthLabel(month)}</p>
+      ${monthlyRing}
+      <div class="goal-monthly"><span>Da mettere da parte questo mese<strong>${money(goal?.targetCents)}</strong></span>${planLink}</div>
+      ${goal ? `<p class="goal-month-status ${color(goal.differenceCents)}">${monthlyGoalStatus(goal)}</p>` : ''}
+      ${goal?.savedCents != null ? `<p class="goal-month-basis">Rispetto al saldo registrato di ${monthLabel(goal.previousMonth)}</p>` : ''}
+      ${figures}
+      <p class="goal-deadline">${numbersVisible && summary.progress !== null ? `${pct(summary.progress)} del traguardo · ` : ''}${deadline}</p>
+    ` : `
+      ${totalRing}
+      ${figures}
+      <div class="goal-monthly"><span>Da mettere da parte<strong>${money(summary.plan.monthlyCents)}<small> / mese</small></strong></span>${planLink}</div>
+      <p class="goal-deadline">${deadline}</p>
+    `}</div>
   </section>`;
 }
 function overview(summary) {
@@ -401,7 +426,7 @@ function render() {
   summary.yearGrowth = Model.currentYearGrowth(state, planDate);
   summary.gap = summary.plan.missingCents;
   summary.progress = Model.hasGoal(state) && summary.plan.balanceCents !== null ? summary.plan.balanceCents / state.settings.targetCents : null;
-  if (view === 'panoramica' && numbersVisible) summary.monthlyGoal = Model.monthlyGoalProgress(state, summary.plan);
+  if (view === 'panoramica' && numbersVisible && goalView === 'monthly') summary.monthlyGoal = Model.monthlyGoalProgress(state, summary.plan);
   summary.reminders = Model.balanceReminders(state, planDate);
   updateNotificationBadge(summary.reminders);
   if (accountProfile?.is_admin && managedUsers === null && !usersLoading && !usersError) queueMicrotask(loadUsers);
@@ -431,7 +456,7 @@ function render() {
     const first=summary.recorded[0].month,last=summary.recorded.at(-1).month;
     return Array.from({length:Model.monthIndex(last)-Model.monthIndex(first)+1},(_,i)=>Model.entryFor(state,Model.shiftMonth(first,i)));
   })();
-  mountCharts(content,{state,summary,entries:chartEntries,visible:numbersVisible,mode:chartMode});
+  mountCharts(content,{state,summary,entries:chartEntries,visible:numbersVisible,mode:chartMode,goalView});
   drafts.forEach(([id, value]) => { const input = document.getElementById(id); if (input) input.value = value; });
   if (drafts.length) draftErrors.forEach(([id, value]) => { const node = document.getElementById(id); if (node) node.textContent = value; });
 }
@@ -666,6 +691,16 @@ try {
 
 initializeCharts(content, () => numbersVisible);
 content.addEventListener('click', event => {
+  const toggle = event.target.closest('#goal-view-toggle');
+  if (toggle) {
+    const restoreFocus = toggle === document.activeElement;
+    goalView = goalView === 'monthly' ? 'total' : 'monthly';
+    const owner = currentUser?.id, selectedView = goalView;
+    if (owner) goalViewPreferenceWrite = goalViewPreferenceWrite.then(() => Storage.writeMeta('goal-view:' + owner, selectedView)).catch(() => toast('Non riesco a ricordare la vista dell’obiettivo su questo dispositivo.', true));
+    render();
+    if (restoreFocus) $('#goal-view-toggle')?.focus({ preventScroll: true });
+    return;
+  }
   const button = event.target.closest('[data-chart-mode]');
   if (!button) return;
   chartMode = button.dataset.chartMode; render();

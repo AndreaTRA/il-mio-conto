@@ -2,7 +2,7 @@ const escape = value => String(value || '').replace(/[&<>"']/g, c => ({ '&': '&a
 
 export function createAuthUi({ root, signIn, register, recover, verifyLink, resetPassword, onAuthenticated }) {
   let mode = 'loading', candidate = null;
-  const brand = '<div class="auth-brand"><span class="brand-mark" aria-hidden="true">f</span><span>flowly</span></div>';
+  const brand = '<div class="auth-brand"><img class="brand-mark" src="flowly-icon.svg?v=emerald" alt=""><span>flowly</span></div>';
   function show(next = 'login', message = '') {
     mode = next; root.hidden = false;
     const heading = mode === 'register' ? 'Crea il tuo spazio.' : mode === 'forgot' ? 'Recupera la password' : mode === 'recovery' ? 'Scegli una nuova password' : mode === 'loading' ? 'Apro il tuo spazio…' : 'Bentornato.';

@@ -34,7 +34,8 @@ p{line-height:1.7}small{font-size:12px}
 .app-shell{display:grid;grid-template-columns:228px minmax(0,1fr);min-height:calc(100dvh - var(--safe-area-top))}
 .sidebar{border-right:1px solid var(--line);background:var(--sidebar);padding:34px 20px 24px;position:fixed;inset:var(--safe-area-top) auto 0 var(--safe-area-left);width:228px;display:flex;flex-direction:column;z-index:5}
 .brand{display:flex;align-items:center;gap:11px;font-size:29px;font-weight:700;letter-spacing:-1.2px;margin:0 8px 48px}
-.brand-mark{display:grid;place-items:center;width:36px;height:36px;border-radius:11px;background:linear-gradient(145deg,#6744e6,#8343ef 55%,#b341b7);color:#fcf8ff;font-size:29px;line-height:1;font-weight:600;flex-shrink:0;letter-spacing:-2px;padding-right:2px}
+.brand-mark{width:36px;height:36px;flex-shrink:0}
+img.brand-mark{display:block;border-radius:28%;background:none;box-shadow:none}
 .nav-caption{font-size:11px;color:var(--muted);margin:0 14px 15px}
 .sidebar nav{display:flex;flex-direction:column;gap:8px}
 .sidebar nav a{display:flex;align-items:center;gap:12px;padding:14px 13px;border-radius:10px;font-size:13px;color:var(--muted);transition:background 160ms ease,color 160ms ease}

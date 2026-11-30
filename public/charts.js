@@ -70,14 +70,16 @@ export function allocationOption(accounts,{money=defaultMoney,reduced=false}={})
   const base=commonOption(reduced), theme=chartTheme();
   return {...base,color:theme.palette,tooltip:{...base.tooltip,trigger:'item',formatter:p=>`${esc(p.name)}<br><strong>${esc(money(p.value))}</strong> · ${p.percent}%`},series:[{id:'account-shares',type:'pie',radius:['64%','84%'],center:['50%','50%'],avoidLabelOverlap:true,label:{show:false},labelLine:{show:false},itemStyle:{borderWidth:3,borderColor:theme.surface,borderRadius:5},emphasis:{scale:true,scaleSize:5},selectedMode:'single',selectedOffset:4,data:accounts.map(a=>({name:a.name,value:a.balance}))}]};
 }
-export function goalOption(progress,{reduced=false}={}) {
+export function goalOption(progress,{reduced=false,monthly=false}={}) {
   const value=Math.max(0,Math.min(1,progress));
-  return {...commonOption(reduced),color:['#6ab69d','#303c37'],tooltip:{...commonOption(reduced).tooltip,trigger:'item',formatter:p=>`${esc(p.name)}: ${(p.value*100).toLocaleString('it-IT',{maximumFractionDigits:1})}%`},series:[{id:'goal-progress',type:'pie',radius:['77%','91%'],silent:false,label:{show:false},labelLine:{show:false},startAngle:90,emphasis:{scale:false},data:[{name:'Quota mensile raggiunta',value:value,itemStyle:{borderRadius:8}},{name:'Quota mensile restante',value:1-value}]}]};
+  const [reached, remaining] = monthly ? ['Quota mensile raggiunta', 'Quota mensile restante'] : ['Traguardo raggiunto', 'Traguardo restante'];
+  const common = commonOption(reduced);
+  return {...common,color:['#6ab69d','#303c37'],tooltip:{...common.tooltip,trigger:'item',formatter:p=>`${esc(p.name)}: ${(p.value*100).toLocaleString('it-IT',{maximumFractionDigits:1})}%`},series:[{id:'goal-progress',type:'pie',radius:['77%','91%'],silent:false,label:{show:false},labelLine:{show:false},startAngle:90,emphasis:{scale:false},data:[{name:reached,value,itemStyle:{borderRadius:8}},{name:remaining,value:1-value}]}]};
 }
 
 const instances=new Map();
 export function disposeCharts(){for(const {chart,observer} of instances.values()){observer.disconnect();chart.dispose();}instances.clear();}
-export function mountCharts(root,{state,summary,entries,visible,mode='bar'}) {
+export function mountCharts(root,{state,summary,entries,visible,mode='bar',goalView='monthly'}) {
   const active=new Set(), reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
   if(!visible){disposeCharts();return;}
   const accounts=state.accounts.filter(a=>!a.archived).map(a=>({...a,balance:accountBalance(state,a.id)}));
@@ -92,7 +94,8 @@ export function mountCharts(root,{state,summary,entries,visible,mode='bar'}) {
     let option, labels;
     if(kind==='allocation') {option=allocationOption(accounts,{reduced});labels=accounts.map(a=>`${a.name}: ${defaultMoney(a.balance)}`);}
     else if(kind==='goal') {
-      option=goalOption(summary.monthlyGoal.progress,{reduced});
+      const monthly = goalView === 'monthly';
+      option=goalOption(monthly ? summary.monthlyGoal.progress : summary.progress,{reduced,monthly});
       labels=option.series[0].data.map(({name,value})=>`${name}: ${(value*100).toLocaleString('it-IT',{maximumFractionDigits:1})}%`);
     }
     else {option=historyOption(entries,{mode:kind==='monthly'?mode:'line',compact,reduced,spark:kind==='spark'});labels=entries.map(e=>`${monthName(e.month)}: ${e.balanceCents===null?'Non registrato':defaultMoney(e.balanceCents)}`);}

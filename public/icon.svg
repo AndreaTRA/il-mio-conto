@@ -1,1 +1,13 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Flowly"><defs><linearGradient id="flowly-icon" x1="0%" y1="0%" x2="100%" y2="100%"><stop stop-color="#6744e6"/><stop offset="55%" stop-color="#8343ef"/><stop offset="100%" stop-color="#b341b7"/></linearGradient></defs><rect width="512" height="512" fill="url(#flowly-icon)"/><text x="183.5" y="401.5" font-family="Arial,sans-serif" font-size="400" font-weight="700" fill="#fcf8ff">f</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-label="Flowly">
+  <defs>
+    <linearGradient id="emerald" x1="0" y1="0" x2="1" y2="1">
+      <stop stop-color="#195d48"/>
+      <stop offset="1" stop-color="#103b30"/>
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" fill="url(#emerald)"/>
+  <g fill="none" stroke-linecap="round" stroke-width="43">
+    <path d="M132 272h38c24 0 43-10 59-30l29-36c16-20 35-30 59-30h49" stroke="#b5f2d0"/>
+    <path d="M146 342h46c24 0 43-10 59-30l29-36c16-20 35-30 59-30h42" stroke="#68cda9"/>
+  </g>
+</svg>

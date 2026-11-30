@@ -173,13 +173,20 @@ dialog{background:var(--paper);border-color:#ffffff15;border-radius:var(--radius
 .goal-month-caption{color:var(--ink)}
 .goal-month-status{margin-top:8px;font-size:12px;font-weight:600}
 .goal-month-basis{margin-top:3px}
-.host-goal .goal-figures{border-top:1px solid var(--line);margin-top:12px;padding-top:12px;padding-bottom:0}
+.goal-view-monthly .goal-figures{border-top:1px solid var(--line);margin-top:12px;padding-top:12px;padding-bottom:0}
 .goal-ring-track{position:absolute;inset:4.5%;border:7px solid #303c37;border-radius:50%;pointer-events:none}
 .host-goal .goal-ring-center{inset-inline:14%;text-align:center}
-.host-goal .goal-ring-center strong{font-size:clamp(14px,3.7vw,18px);line-height:1.2;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
-.host-goal .goal-ring-center small{margin:0 0 4px}
+.goal-view-monthly .goal-ring-center strong{font-size:clamp(14px,3.7vw,18px);line-height:1.2;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
+.goal-view-monthly .goal-ring-center small{margin:0 0 4px}
 .host-goal .goal-monthly strong{overflow-wrap:anywhere}
 .host-goal .goal-monthly>span{min-width:0}
+.goal-view-toggle{display:flex;align-items:center;justify-content:center;gap:8px;min-height:44px;margin:0 auto 3px;padding:0 6px;background:transparent;border:0;border-radius:10px;color:var(--muted);font-size:11px;line-height:1.2}
+.goal-view-toggle[aria-checked=false]>span:first-child,.goal-view-toggle[aria-checked=true]>span:last-child{color:var(--ink);font-weight:700}
+.goal-view-track{display:block;position:relative;width:34px;height:19px;border:1px solid #78988b;border-radius:999px;background:#283a32;flex:none;transition:background-color .18s ease}
+.goal-view-track::after{content:'';position:absolute;top:2px;left:2px;width:13px;height:13px;border-radius:50%;background:#c0d9ce;transition:transform .18s ease}
+.goal-view-toggle[aria-checked=true] .goal-view-track{background:#528e7b}
+.goal-view-toggle[aria-checked=true] .goal-view-track::after{transform:translateX(15px);background:#e5fff5}
+.goal-view-toggle:focus-visible{outline:2px solid var(--mint);outline-offset:1px}
 .metric:has([data-chart-kind=spark]){position:relative}.metric>.chart-block:has([data-chart-kind=spark]){position:absolute;right:18px;top:40px;width:110px}
 .metric [data-chart-kind=spark]{height:48px}.metric:has([data-chart-kind=spark]) .chart-selection{display:none}
 @media(max-width:1150px){.metric>.chart-block:has([data-chart-kind=spark]){position:static;width:100%;margin-top:8px}.metric [data-chart-kind=spark]{height:42px}}
