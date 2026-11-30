@@ -55,10 +55,10 @@ export function historyOption(entries,{mode='bar',compact=false,reduced=false,mo
   const values=entries.map(e=>e.balanceCents);
   return {...option,
     grid:{top:spark?5:20,left:spark?3:compact?42:48,right:spark?3:12,bottom:spark?5:compact?43:32},
-    tooltip:{...option.tooltip,trigger:'axis',axisPointer:{type:mode==='bar'?'shadow':'line',shadowStyle:{color:theme.selection,shadowBlur:0},lineStyle:{color:'#78918a',type:'dashed'}},formatter:params=>{const p=params[0],e=entries[p?.dataIndex];return e?`<span class="tooltip-period">${esc(monthName(e.month))}</span><br><strong>${e.balanceCents===null?'Non registrato':esc(money(e.balanceCents))}</strong>`:'';}},
+    tooltip:{...option.tooltip,trigger:'axis',axisPointer:{type:mode==='bar'?'shadow':'line',shadowStyle:{color:theme.selection,shadowBlur:0},lineStyle:{color:'#78918a',type:'dashed'}},formatter:params=>{const p=params[0],e=entries[p?.dataIndex];return e?`<span class="tooltip-period">${esc(monthName(e.month))}${e.tracked?' · Saldo aggiornato':''}</span><br><strong>${e.balanceCents===null?'Non registrato':esc(money(e.balanceCents))}</strong>`:'';}},
     xAxis:{type:'category',data:categories,boundaryGap:mode==='bar',axisLine:{show:false},axisTick:{show:false},axisLabel:{show:!spark,interval:allYear?0:'auto',color:'#97a6a1',fontSize:compact?10:11,lineHeight:12,formatter:(value,index)=>compact&&allYear?(index%2?'\n'+value:value+'\n'):value,margin:12,hideOverlap:!allYear}},
     yAxis:{type:'value',show:!spark,min:values.some(v=>v!==null&&v<0)?undefined:0,splitNumber:4,axisLine:{show:false},axisTick:{show:false},axisLabel:{show:values.some(v=>v!==null),color:'#8b9b95',fontSize:compact?9:10,formatter:compactMoney},splitLine:{show:mode==='line'&&!spark,lineStyle:{color:'#34403c',opacity:.45,type:'dashed'}}},
-    series:[{id:'verified-balances',name:'Saldo verificato',type:mode==='bar'?'bar':'line',data:values,connectNulls:false,smooth:false,showSymbol:!spark,symbol:'circle',symbolSize:6,lineStyle:{color:theme.mint,width:spark?2:2.5},areaStyle:mode==='line'?{color:'#5fa48f',opacity:.045}:undefined,
+    series:[{id:'monthly-balances',name:'Saldo del mese',type:mode==='bar'?'bar':'line',data:values,connectNulls:false,smooth:false,showSymbol:!spark,symbol:'circle',symbolSize:6,lineStyle:{color:theme.mint,width:spark?2:2.5},areaStyle:mode==='line'?{color:'#5fa48f',opacity:.045}:undefined,
       itemStyle:{color:mode==='bar'?theme.violet:theme.mint,borderRadius:22},barWidth:allYear?'78%':'60%',barMaxWidth:compact?19:46,barMinHeight:3,
       showBackground:mode==='bar',backgroundStyle:{color:theme.track,borderRadius:24,opacity:.85},
       selectedMode:'single',select:{itemStyle:{color:theme.violetActive,borderWidth:0}},emphasis:{itemStyle:{color:mode==='bar'?theme.violetActive:theme.mintActive},scale:true},animationDelay:i=>reduced?0:Math.min(i*35,420)}]
@@ -74,7 +74,7 @@ export function goalOption(progress,{reduced=false,monthly=false}={}) {
   const value=Math.max(0,Math.min(1,progress));
   const [reached, remaining] = monthly ? ['Quota mensile raggiunta', 'Quota mensile restante'] : ['Traguardo raggiunto', 'Traguardo restante'];
   const common = commonOption(reduced);
-  return {...common,color:['#6ab69d','#303c37'],tooltip:{...common.tooltip,trigger:'item',formatter:p=>`${esc(p.name)}: ${(p.value*100).toLocaleString('it-IT',{maximumFractionDigits:1})}%`},series:[{id:'goal-progress',type:'pie',radius:['77%','91%'],silent:false,label:{show:false},labelLine:{show:false},startAngle:90,emphasis:{scale:false},data:[{name:reached,value,itemStyle:{borderRadius:8}},{name:remaining,value:1-value}]}]};
+  return {...common,color:[chartTheme().violet,'#3f3e4c'],tooltip:{...common.tooltip,trigger:'item',formatter:p=>`${esc(p.name)}: ${(p.value*100).toLocaleString('it-IT',{maximumFractionDigits:1})}%`},series:[{id:'goal-progress',type:'pie',radius:['80%','91%'],silent:false,label:{show:false},labelLine:{show:false},startAngle:90,emphasis:{scale:false},data:[{name:reached,value,itemStyle:{borderRadius:8}},{name:remaining,value:1-value}]}]};
 }
 
 const instances=new Map();

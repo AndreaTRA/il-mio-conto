@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { SyncEngine } from '../public/sync-engine.js';
 import { AuthenticationError } from '../public/cloud-client.js';
-import { emptyState, validateState, setEntry } from '../public/model.js';
+import { emptyState, validateState, setEntry, historyState, entryFor, trackMonthlyBalance } from '../public/model.js';
+import { addTransaction } from '../public/ledger.js';
 import { sameIdentity, samePayload } from '../public/sync-merge.js';
 const clone = value => structuredClone(value);
 const actor = { id: '00000000-0000-0000-0000-000000000001', email: 'owner@example.test' };
@@ -30,11 +31,11 @@ class MemoryStore {
 class Server {
   constructor() { this.payload = null; this.version = 0; this.writes = 0; }
 }
-function device(server, payload = emptyState()) {
+function device(server, payload = emptyState(), now) {
   const store = new MemoryStore(payload); let user = actor, isOnline = true;
   const client = { configured: true, config: { url }, hook: null, readError: null,
     async session() { return user ? { user } : null; },
-    async readSnapshot() { if (this.readError) throw this.readError; return { version: server.version, payload: clone(server.payload) }; },
+    async readSnapshot() { if (this.readError) throw this.readError; return { version: server.version, payload: clone(server.payload), updatedAt: server.updatedAt }; },
     async writeSnapshot(userId, expectedVersion, next) {
       if (this.hook) { const hook = this.hook; this.hook = null; await hook(next); }
       if (expectedVersion !== server.version) return { conflict: true };
@@ -42,7 +43,7 @@ function device(server, payload = emptyState()) {
     },
     async logout() { user = null; }, async forgetSession() { user = null; }
   };
-  const engine = new SyncEngine({ client, store, online: () => isOnline });
+  const engine = new SyncEngine({ client, store, online: () => isOnline, now });
   return { engine, store, client, setOnline(value) { isOnline = value; }, setUser(value) { user = value; } };
 }
 test('sign-in alone never uploads an unlinked local archive', async () => {
@@ -165,4 +166,52 @@ test('a new device with legacy default settings pulls the real archive and its a
   assert.equal(phone.engine.status.phase,'synced');
   assert.ok(samePayload(await phone.store.load(),real));
   assert.equal(server.writes,0);
+});
+
+const walletAccount = { id: '11111111-1111-4111-8111-111111111111', name: 'Fineco', openingCents: 1404090, openingAt: '2026-11-16T08:00:00.000Z', currency: 'EUR', archived: false };
+const walletPayment = at => ({ id: crypto.randomUUID(), accountId: walletAccount.id, amountCents: -5690, occurredAt: at, merchant: 'Spesa', source: 'apple-pay', voided: false });
+
+test('a Wallet payment received before month end closes that month even when a device syncs in December', async () => {
+ const server = new Server();
+ let now = '2026-11-30T22:50:00.000Z';
+ const starting = { ...put(emptyState(), '2026-11', 1404090), accounts: [walletAccount] };
+ const app = device(server, starting, () => now);
+ await app.engine.activate();
+
+ const november = '2026-11-30T22:59:59.999Z';
+ server.payload = addTransaction(server.payload, walletPayment(november));
+ server.updatedAt = november;
+ server.version++;
+ now = '2026-11-30T23:05:00.000Z';
+ await app.engine.trigger();
+ assert.equal(app.engine.status.phase, 'synced');
+ assert.deepEqual(server.payload.monthlyTracking.map(row => [row.month, row.balanceCents]), [['2026-11', 1398400]]);
+ const december = await app.store.load();
+ assert.equal(entryFor(historyState(december, '2026-12-01'), '2026-12').balanceCents, null);
+ assert.equal(entryFor(december, '2026-11').balanceCents, 1404090);
+
+ server.payload = addTransaction(server.payload, walletPayment(now));
+ server.updatedAt = now;
+ server.version++;
+ await app.engine.trigger();
+ assert.deepEqual(server.payload.monthlyTracking.map(row => [row.month, row.balanceCents]), [['2026-11', 1398400], ['2026-12', 1392710]]);
+ const writes = server.writes;
+ await app.engine.trigger();
+ assert.equal(server.writes, writes);
+});
+
+test('uploading November ledger edits in December does not create a December balance', async () => {
+ const server = new Server();
+ let now = '2026-11-30T22:00:00.000Z';
+ const starting = { ...put(emptyState(), '2026-11', 1404090), accounts: [walletAccount] };
+ const app = device(server, starting, () => now);
+ await app.engine.activate();
+ const november = '2026-11-30T22:55:00.000Z';
+ server.payload = trackMonthlyBalance(addTransaction(server.payload, walletPayment(november)), november);
+ server.updatedAt = now = '2026-11-30T23:01:00.000Z';
+ server.version++;
+ await app.engine.trigger();
+ assert.equal(app.engine.status.phase, 'synced');
+ assert.deepEqual((await app.store.load()).monthlyTracking.map(row => row.month), ['2026-11']);
+ assert.equal(entryFor(historyState(await app.store.load(), '2026-12-01'), '2026-11').balanceCents, 1398400);
 });

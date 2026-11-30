@@ -1,4 +1,4 @@
-import { emptyState, validateState } from './model.js';
+import { emptyState, monthAtInstant, recoverPreviousClosingBalance, trackChangedMonthlyBalance, trackMonthlyBalance, validateState } from './model.js';
 import { sameIdentity, samePayload } from './sync-merge.js';
 
 export class ConflictError extends Error {
@@ -43,8 +43,15 @@ export async function load() {
     const request = store.get(archiveKey('current')); let result;
     request.onsuccess = () => {
       try {
-        if (request.result) result = document(request.result);
-        else {
+        if (request.result) {
+          result = document(request.result);
+          const now = new Date().toISOString();
+          const tracked = trackMonthlyBalance(recoverPreviousClosingBalance(result, monthAtInstant(now)), now);
+          if (tracked !== result) {
+            result = { ...tracked, revision: result.revision + 1 };
+            store.put(result, archiveKey('current'));
+          }
+        } else {
           let legacy;
           try { const text = !archivePrefix && localStorage.getItem('il-mio-conto.state.v1'); if (text) legacy = JSON.parse(text); } catch (error) {
             if (error instanceof SyntaxError) throw new Error('Il vecchio archivio non è leggibile. Non è stato sostituito.');
@@ -60,7 +67,7 @@ export async function load() {
   });
 }
 /** A single read-write transaction prevents concurrent tabs from losing updates. */
-export async function save(next, expectedRevision) {
+export async function save(next, expectedRevision, { trackMonthly = true } = {}) {
   const clean = validateState(next), db = await open();
   return new Promise((resolve, reject) => {
     const transaction = db.transaction(STORE, 'readwrite'), store = transaction.objectStore(STORE);
@@ -69,7 +76,9 @@ export async function save(next, expectedRevision) {
       try {
         const previous = request.result ? document(request.result) : document(emptyState());
         if (previous.revision !== expectedRevision) { failure = new ConflictError(previous); transaction.abort(); return; }
-        updated = { ...clean, revision: previous.revision + 1, updatedAt: new Date().toISOString(), sync: previous.sync };
+        const updatedAt = new Date().toISOString();
+        const payload = trackMonthly ? trackChangedMonthlyBalance(previous, clean, updatedAt) : clean;
+        updated = { ...payload, revision: previous.revision + 1, updatedAt, sync: previous.sync };
         store.put(previous, archiveKey('previous')); store.put(updated, archiveKey('current'));
       } catch (error) { failure = error; transaction.abort(); }
     };

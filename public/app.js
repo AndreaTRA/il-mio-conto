@@ -39,7 +39,10 @@ const monthDate = month => new Date(`${month}-01T12:00:00`);
 const monthLabel = month => monthDate(month).toLocaleDateString('it-IT', { month: 'long', year: 'numeric' });
 const shortDate = month => `01/${month.slice(5)}/${month.slice(0, 4)}`;
 const asof = month => `1° ${monthLabel(month)}`;
-const entryAsOf = entry => entry.verifiedAt ? new Date(entry.verifiedAt).toLocaleDateString('it-IT', { timeZone: 'Europe/Rome' }) : asof(entry.month);
+const entryAsOf = entry => {
+  const instant = entry.trackedAt || entry.verifiedAt;
+  return instant ? new Date(instant).toLocaleDateString('it-IT', { timeZone: 'Europe/Rome' }) : entry.tracked ? dateLabel(planDate) : asof(entry.month);
+};
 const deadlineLabel = () => new Date(`${state.settings.deadline}T12:00:00`).toLocaleDateString('it-IT', { day: 'numeric', month: 'long', year: 'numeric' });
 const currentMonth = () => {
   const now = new Date(); return `${String(now.getFullYear()).padStart(4, '0')}-${String(now.getMonth() + 1).padStart(2, '0')}`;
@@ -139,8 +142,8 @@ function setStatus() {
     ? `Salvato sul dispositivo · ${new Date(state.updatedAt).toLocaleString('it-IT', { dateStyle: 'short', timeStyle: 'short' })}`
     : 'Dati salvati su questo dispositivo';
 }
-async function persist(next) {
-  try { state = await Storage.save(next, state.revision); }
+async function persist(next, options) {
+  try { state = await Storage.save(next, state.revision, options); }
   catch (error) { if (error.current) { state = error.current; if (!dirtyForms.has('goal-form')) render(); } throw error; }
   render(); setStatus();
   cloud.trigger();
@@ -163,7 +166,7 @@ function statsMarkup(summary) {
   return `<div class="metrics">
     <div class="metric"><p class="metric-label">Dall’inizio dell’anno</p><p class="metric-value ${color(growth.changeCents)}">${signed(growth.changeCents)}</p><p class="metric-note">${growth.baseline ? `Rispetto a gennaio ${growth.year} · ${signedRate(growth.rate)}<br>Saldo iniziale: ${money(growth.baseline.balanceCents)}` : `Registra il saldo di gennaio ${growth.year} per il confronto.`}</p></div>
     <div class="metric"><p class="metric-label">Variazione ultimo mese</p><p class="metric-value ${color(summary.change)}">${signed(summary.change)}</p><p class="metric-note">${summary.change !== null ? `${signedRate(summary.rate)} rispetto al mese precedente` : 'Occorrono due mesi consecutivi.'}</p></div>
-    <div class="metric">${numbersVisible && summary.recorded.length > 1 ? chartMarkup('spark','Mini andamento dei saldi verificati') : ''}<p class="metric-label">Variazione media mensile</p><p class="metric-value ${color(summary.averageMonthlyChange)}">${signed(summary.averageMonthlyChange)}<span class="subtle"> / mese</span></p><p class="metric-note">${summary.elapsedMonths ? `Dal ${entryAsOf(summary.first)} al ${entryAsOf(summary.last)}, su ${summary.elapsedMonths} mesi.` : 'Aggiungi almeno due saldi per calcolare la media.'}</p></div>
+    <div class="metric">${numbersVisible && summary.recorded.length > 1 ? chartMarkup('spark','Mini andamento dei saldi mensili') : ''}<p class="metric-label">Variazione media mensile</p><p class="metric-value ${color(summary.averageMonthlyChange)}">${signed(summary.averageMonthlyChange)}<span class="subtle"> / mese</span></p><p class="metric-note">${summary.elapsedMonths ? `Dal ${entryAsOf(summary.first)} al ${entryAsOf(summary.last)}, su ${summary.elapsedMonths} mesi.` : 'Aggiungi almeno due saldi per calcolare la media.'}</p></div>
   </div>`;
 }
 function goalPanel(summary) {
@@ -176,29 +179,51 @@ function savingsPanel(summary) {
   const plan = summary.plan;
   return `<section class="panel savings-panel" aria-labelledby="savings-card-title"><p class="panel-label" id="savings-card-title">Da mettere da parte</p><p class="savings-value">${money(plan.monthlyCents)}<span> / mese</span></p><p class="savings-detail">${neededNote(summary)}</p><p class="savings-basis">Calcolo al ${dateLabel(plan.today)}${plan.usesAccounts ? '<br>Riferimento: totale aggiornato dei conti' : plan.last ? `<br>Saldo di riferimento: ${entryAsOf(plan.last)}` : ''}. Nessun rendimento ipotizzato.</p></section>`;
 }
-function row(entry, withNotes = false) {
-  const delta = Model.deltaFor(state, entry.month);
-  const previous = Model.monthIndex(entry.month) > 12 ? Model.entryFor(state, Model.shiftMonth(entry.month, -1)) : null;
+function row(entry, history, withNotes) {
+  const delta = Model.deltaFor(history, entry.month);
+  const previous = Model.monthIndex(entry.month) > 12 ? Model.entryFor(history, Model.shiftMonth(entry.month, -1)) : null;
   const rate = delta !== null && previous?.balanceCents > 0 ? delta / previous.balanceCents : null;
-  return `<tr><td><span class="table-month">${esc(monthLabel(entry.month))}</span><span class="table-date">${entry.verifiedAt ? new Date(entry.verifiedAt).toLocaleDateString('it-IT') : shortDate(entry.month)}</span></td>
+  const balanceDate = entry.tracked ? `Aggiornato · ${entryAsOf(entry)}` : entry.verifiedAt ? entryAsOf(entry) : shortDate(entry.month);
+  const action = entry.tracked ? 'Verifica' : entry.balanceCents === null ? 'Inserisci' : 'Modifica';
+  return `<tr><td><span class="table-month">${esc(monthLabel(entry.month))}</span><span class="table-date">${balanceDate}</span></td>
     <td class="amount ${entry.balanceCents === null ? 'missing' : ''}">${entry.balanceCents === null ? '<span aria-label="Saldo non inserito">Da inserire</span>' : money(entry.balanceCents)}</td>
     <td class="amount ${color(delta)}">${signed(delta)}${withNotes ? `<span class="table-date ${color(delta)}">${delta === null ? '' : signedRate(rate)}</span>` : ''}</td>
     ${withNotes ? `<td><span class="row-note" title="${esc(entry.note)}">${esc(entry.note) || 'Nessuna nota'}</span></td>` : ''}
-    <td class="amount"><button class="edit-button" data-edit="${entry.month}">${entry.balanceCents === null ? 'Inserisci' : 'Modifica'}<span class="sr-only"> ${esc(monthLabel(entry.month))}</span></button></td></tr>`;
+    <td class="amount"><button class="edit-button" data-edit="${entry.month}">${action}<span class="sr-only"> ${esc(monthLabel(entry.month))}</span></button></td></tr>`;
 }
-function monthlyTable(entries, notes = false) {
-  return `<div class="table-scroll"><table><thead><tr><th scope="col">Mese</th><th scope="col" class="amount">Saldo verificato</th><th scope="col" class="amount">Variazione</th>${notes ? '<th scope="col">Nota</th>' : ''}<th scope="col" class="amount"><span class="sr-only">Azioni</span></th></tr></thead><tbody>${entries.map(entry => row(entry, notes)).join('')}</tbody></table></div>`;
+function monthlyTable(entries, history, notes = false) {
+  return `<div class="table-scroll"><table><thead><tr><th scope="col">Mese</th><th scope="col" class="amount">Saldo del mese</th><th scope="col" class="amount">Variazione</th>${notes ? '<th scope="col">Nota</th>' : ''}<th scope="col" class="amount"><span class="sr-only">Azioni</span></th></tr></thead><tbody>${entries.map(entry => row(entry, history, notes)).join('')}</tbody></table></div>`;
 }
 function availableYears() {
-  return [...new Set([new Date().getFullYear(), ...state.entries.map(entry => Number(entry.month.slice(0, 4))), Number(tableYear)])].sort((a, b) => a - b);
+  const entries = [...state.entries, ...(state.monthlyTracking || [])];
+  return [...new Set([Number(planDate.slice(0, 4)), ...entries.map(entry => Number(entry.month.slice(0, 4))), Number(tableYear)])].sort((a, b) => a - b);
 }
 function periodSelect({primary=false}={}) {
   const year=primary && chartYear==='all' ? String(tableYear) : chartYear;
   return `<label class="sr-only" for="chart-year">Periodo del grafico</label><select id="chart-year" class="filter">${availableYears().map(y=>`<option value="${y}" ${year===String(y)?'selected':''}>${y}</option>`).join('')}${primary?'':`<option value="all" ${chartYear==='all'?'selected':''}>Tutto lo storico</option>`}</select>`;
 }
-function chart(summary, {primary=false}={}) {
-  const mode=primary?chartMode:'line';
-  return `<section class="panel chart-panel ${primary?'host-cashflows':'history-panel'}"><div class="section-top"><div><h2>${primary?'Patrimonio mensile':'Andamento nel tempo'}</h2>${primary?'': '<p>Saldi verificati. I mesi mancanti interrompono la linea.</p>'}</div><div class="chart-controls">${primary?`<span class="chart-key ${mode==='line'?'is-line':''}"><i></i> Saldo verificato</span><div class="segmented" role="group" aria-label="Tipo di grafico"><button type="button" data-chart-mode="bar" aria-pressed="${mode==='bar'}">Colonne</button><button type="button" data-chart-mode="line" aria-pressed="${mode==='line'}">Linea</button></div>`:route()==='panoramica'?'':periodSelect()}</div></div>${historyChart({visible:numbersVisible,mode,primary})}${primary?'<p class="chart-footnote">Le tracce scure indicano la scala del grafico. Un mese vuoto non vale zero.</p>':''}</section>`;
+const viewIcons = {
+  target: '<circle cx="8" cy="8" r="5.25"/><circle cx="8" cy="8" r="2"/>',
+  calendar: '<rect x="2.75" y="3.75" width="10.5" height="9.5" rx="1.5"/><path d="M5.25 2.5v2.75m5.5-2.75v2.75M3 7h10m-7 3h4"/>',
+  bar: '<path d="M3.5 12.5V8.75M8 12.5v-9m4.5 9v-6"/>',
+  line: '<path d="m2.5 11 3.5-3.5 3 2 4.5-5"/>'
+};
+function viewSwitch({ id, checked, label, title, icon, controls }) {
+  return `<button type="button" class="display-switch" id="${id}" role="switch" aria-label="${label}" aria-checked="${checked}" aria-controls="${controls}" title="${title}">
+    <span class="display-switch-track" aria-hidden="true"><span class="display-switch-thumb"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" focusable="false">${viewIcons[icon]}</svg></span></span>
+  </button>`;
+}
+function chart(summary, { primary = false } = {}) {
+  const mode = primary ? chartMode : 'line';
+  const line = mode === 'line';
+  const toggle = primary ? viewSwitch({ id: 'chart-view-toggle', checked: line, label: 'Grafico a linee', title: line ? 'Passa al grafico a colonne' : 'Passa al grafico a linee', icon: mode, controls: 'patrimonio-chart' }) : '';
+  return `<section class="panel chart-panel ${primary ? 'host-cashflows' : 'history-panel'}">
+    <div class="section-top">
+      <div><h2>${primary ? 'Patrimonio mensile' : 'Andamento nel tempo'}</h2>${primary ? '' : '<p>I mesi mancanti interrompono la linea.</p>'}</div>
+      <div class="chart-controls">${primary ? `<span class="chart-key ${line ? 'is-line' : ''}"><i></i> Saldo del mese</span>${toggle}` : route() === 'panoramica' ? '' : periodSelect()}</div>
+    </div>
+    <div${primary ? ' id="patrimonio-chart"' : ''}>${historyChart({ visible: numbersVisible, mode, primary })}${primary ? '<p class="chart-footnote">Un mese vuoto non vale zero.</p>' : ''}</div>
+  </section>`;
 }
 function dashboardAccounts() {
   const active=state.accounts.filter(a=>!a.archived);
@@ -226,6 +251,7 @@ function dashboardGoal(summary) {
   const monthly = goalView === 'monthly';
   const goal = summary.monthlyGoal;
   const month = summary.plan.today.slice(0, 7);
+  const [year, monthNumber] = month.split('-');
   const figures = `<div class="goal-figures"><span>Traguardo<strong>${money(state.settings.targetCents)}</strong></span><span>Da raggiungere<strong>${money(summary.gap)}</strong></span></div>`;
   const planLink = '<a href="#obiettivo" aria-label="Apri il piano dell’obiettivo">↗</a>';
   const hiddenRing = '<div class="goal-concealed">••••<small>Avanzamento nascosto</small></div>';
@@ -237,24 +263,25 @@ function dashboardGoal(summary) {
   const totalRing = !numbersVisible ? hiddenRing : summary.progress === null
     ? '<div class="compact-empty"><p>Il tuo prossimo traguardo</p><span>Registra un saldo per vedere l’avanzamento.</span></div>'
     : `<div class="goal-ring-layout">${chartMarkup('goal', 'Avanzamento verso il traguardo finale')}<div class="goal-ring-center"><strong>${pct(summary.progress)}</strong><small>del traguardo</small></div></div>`;
+  const toggle = viewSwitch({ id: 'goal-view-toggle', checked: monthly, label: 'Vista mensile dell’obiettivo', title: monthly ? 'Mostra il traguardo complessivo' : 'Mostra l’obiettivo mensile', icon: monthly ? 'calendar' : 'target', controls: 'goal-view-content' });
   return `<section class="panel host-goal ${monthly ? 'goal-view-monthly' : 'goal-view-total'}">
-    <div class="section-top"><h2>Il tuo obiettivo</h2><a href="#obiettivo" class="panel-more" aria-label="Gestisci obiettivo">···</a></div>
-    <button type="button" class="goal-view-toggle" id="goal-view-toggle" role="switch" aria-label="Vista mensile" aria-checked="${monthly}" aria-controls="goal-view-content">
-      <span aria-hidden="true">Traguardo</span><span class="goal-view-track" aria-hidden="true"></span><span aria-hidden="true">Mensile</span>
-    </button>
+    <div class="section-top"><h2>Il tuo obiettivo</h2><div class="goal-controls">${toggle}<a href="#obiettivo" class="panel-more" aria-label="Gestisci obiettivo">···</a></div></div>
     <div id="goal-view-content">${monthly ? `
-      <p class="goal-month-caption">Obiettivo mensile · ${monthLabel(month)}</p>
-      ${monthlyRing}
-      <div class="goal-monthly"><span>Da mettere da parte questo mese<strong>${money(goal?.targetCents)}</strong></span>${planLink}</div>
-      ${goal ? `<p class="goal-month-status ${color(goal.differenceCents)}">${monthlyGoalStatus(goal)}</p>` : ''}
-      ${goal?.savedCents != null ? `<p class="goal-month-basis">Rispetto al saldo registrato di ${monthLabel(goal.previousMonth)}</p>` : ''}
+      <div class="goal-visual">
+        ${monthlyRing}
+        <div class="goal-context">
+          <time class="goal-month-caption" datetime="${month}">${monthNumber}/${year}</time>
+          ${goal ? `<p class="goal-month-status ${color(goal.differenceCents)}">${monthlyGoalStatus(goal)}</p>` : ''}
+          ${goal?.savedCents != null ? `<p class="goal-month-basis">Rispetto a ${monthLabel(goal.previousMonth)}</p>` : ''}
+        </div>
+      </div>
       ${figures}
       <p class="goal-deadline">${numbersVisible && summary.progress !== null ? `${pct(summary.progress)} del traguardo · ` : ''}${deadline}</p>
+      <div class="goal-monthly"><span>Da mettere da parte questo mese<strong>${money(goal?.targetCents)}</strong></span>${planLink}</div>
     ` : `
-      ${totalRing}
-      ${figures}
-      <div class="goal-monthly"><span>Da mettere da parte<strong>${money(summary.plan.monthlyCents)}<small> / mese</small></strong></span>${planLink}</div>
+      <div class="goal-visual">${totalRing}${figures}</div>
       <p class="goal-deadline">${deadline}</p>
+      <div class="goal-monthly"><span>Da mettere da parte<strong>${money(summary.plan.monthlyCents)}<small> / mese</small></strong></span>${planLink}</div>
     `}</div>
   </section>`;
 }
@@ -267,13 +294,13 @@ function overview(summary) {
     : chart(summary, {primary:true}) + dashboardAccounts() + dashboardMovements() + dashboardActions(summary) + dashboardGoal(summary);
   const insights = chart(summary) + (phone ? '' : allocation);
   return heading('IL TUO SPAZIO', 'Panoramica', 'Il tuo patrimonio, mese dopo mese.', `<div class="heading-actions">${periodSelect({primary:true})}<button class="button secondary" data-action="export" aria-label="Esporta backup"><span aria-hidden="true">↑</span><span class="export-label">Esporta</span></button></div>`) +
-    `<div class="mobile-balance-summary"><span>${summary.plan.usesAccounts ? 'Patrimonio totale' : 'Ultimo saldo verificato'}</span><strong>${money(summary.plan.balanceCents)}</strong></div><div class="host-dashboard">${panels}</div><div class="insights-heading"><h2>Il quadro completo</h2><span>Saldi correnti e storico verificato</span></div>${statsMarkup(summary)}<div class="host-insights">${insights}</div><section class="panel table-panel"><div class="table-intro"><div><h2>Gli ultimi saldi</h2><p>Il totale dei conti verificato ogni mese.</p></div><a class="text-link" href="#saldi">Vedi tutti →</a></div>${summary.recorded.length?monthlyTable(summary.recorded.slice(-4).reverse()):'<p class="empty-state">Nessun saldo registrato. Aggiungi un conto e verifica i saldi per iniziare.</p>'}</section>`;
+    `<div class="mobile-balance-summary"><span>${summary.plan.usesAccounts ? 'Patrimonio totale' : 'Ultimo saldo verificato'}</span><strong>${money(summary.plan.balanceCents)}</strong></div><div class="host-dashboard">${panels}</div><div class="insights-heading"><h2>Il quadro completo</h2><span>Saldi correnti e storico mensile</span></div>${statsMarkup(summary)}<div class="host-insights">${insights}</div><section class="panel table-panel"><div class="table-intro"><div><h2>Gli ultimi saldi</h2><p>L’ultimo saldo disponibile per ogni mese.</p></div><a class="text-link" href="#saldi">Vedi tutti →</a></div>${summary.recorded.length?monthlyTable(summary.recorded.slice(-4).reverse(), summary.history):'<p class="empty-state">Nessun saldo registrato. Aggiungi un conto e verifica i saldi per iniziare.</p>'}</section>`;
 }
 function balances(summary) {
-  const entries = Model.monthsForYear(tableYear).map(month => Model.entryFor(state, month));
+  const entries = Model.monthsForYear(tableYear).map(month => Model.entryFor(summary.history, month));
   return heading('IL TUO STORICO', 'Saldi mensili', 'Scegli qualsiasi anno e inserisci i mesi disponibili.', addButton()) +
     `${chart(summary)}<div class="year-control"><button class="button secondary" data-year-step="-1" aria-label="Anno precedente" ${tableYear <= 1 ? 'disabled' : ''}>←</button><div><label for="table-year">Anno</label><input type="number" id="table-year" min="1" max="9999" value="${tableYear}" inputmode="numeric"></div><button class="button secondary" data-year-step="1" aria-label="Anno successivo" ${tableYear >= 9999 ? 'disabled' : ''}>→</button></div>
-    <p class="record-summary">${entries.filter(entry => entry.balanceCents !== null).length} saldi su 12 per il ${tableYear}.</p><section class="panel table-panel">${monthlyTable(entries, true)}<p class="info-caption">Le variazioni confrontano due mesi consecutivi. Un mese vuoto non viene considerato un saldo a zero. Le verifiche conservano anche il dettaglio di ogni conto.</p></section>`;
+    <p class="record-summary">${entries.filter(entry => entry.balanceCents !== null).length} saldi su 12 per il ${tableYear}.</p><section class="panel table-panel">${monthlyTable(entries, summary.history, true)}<p class="info-caption">Le variazioni confrontano due mesi consecutivi. Un mese vuoto non viene considerato un saldo a zero. Le verifiche conservano anche il dettaglio di ogni conto.</p></section>`;
 }
 function goalSetup() {
   return heading('INIZIAMO', 'Scegli il tuo obiettivo', 'Prima di continuare, indica quanto vuoi raggiungere e per quale data.') +
@@ -422,8 +449,10 @@ function render() {
   visibilityButton.setAttribute('aria-label', visibilityLabel); visibilityButton.title = visibilityLabel;
   visibilityButton.setAttribute('aria-pressed', String(numbersVisible));
   visibilityButton.classList.toggle('revealed', numbersVisible);
-  const summary = Model.stats(state); summary.plan = Model.goalPlan(state, todayDate()); planDate = summary.plan.today;
-  summary.yearGrowth = Model.currentYearGrowth(state, planDate);
+  planDate = todayDate();
+  const history = Model.historyState(state, planDate);
+  const summary = { ...Model.stats(history), history, plan: Model.goalPlan(state, planDate) };
+  summary.yearGrowth = Model.currentYearGrowth(history, planDate);
   summary.gap = summary.plan.missingCents;
   summary.progress = Model.hasGoal(state) && summary.plan.balanceCents !== null ? summary.plan.balanceCents / state.settings.targetCents : null;
   if (view === 'panoramica' && numbersVisible && goalView === 'monthly') summary.monthlyGoal = Model.monthlyGoalProgress(state, summary.plan);
@@ -451,10 +480,10 @@ function render() {
   lastAnimatedBalance = currentBalance;
   $('#header-profile-name').textContent = [accountProfile?.first_name,accountProfile?.last_name].filter(Boolean).join(' ') || 'Il tuo account';
   const selectedYear = chartYear === 'all' ? null : chartYear;
-  const chartEntries = selectedYear ? Model.monthsForYear(selectedYear).map(month=>Model.entryFor(state,month)) : (()=>{
+  const chartEntries = selectedYear ? Model.monthsForYear(selectedYear).map(month=>Model.entryFor(history,month)) : (()=>{
     if(!summary.recorded.length)return [];
     const first=summary.recorded[0].month,last=summary.recorded.at(-1).month;
-    return Array.from({length:Model.monthIndex(last)-Model.monthIndex(first)+1},(_,i)=>Model.entryFor(state,Model.shiftMonth(first,i)));
+    return Array.from({length:Model.monthIndex(last)-Model.monthIndex(first)+1},(_,i)=>Model.entryFor(history,Model.shiftMonth(first,i)));
   })();
   mountCharts(content,{state,summary,entries:chartEntries,visible:numbersVisible,mode:chartMode,goalView});
   drafts.forEach(([id, value]) => { const input = document.getElementById(id); if (input) input.value = value; });
@@ -486,7 +515,7 @@ function exportBackup() {
 async function restore() {
   const previous = await Storage.previous();
   if (!previous) { toast('Non è ancora disponibile un salvataggio precedente.'); return; }
-  if (await confirmAction('Ripristinare il salvataggio precedente?', `${Model.stats(previous).recorded.length} saldi. I dati attuali saranno conservati come salvataggio precedente.${state.sync ? ' Le modifiche verranno sincronizzate anche sugli altri dispositivi.' : ''}`, 'Ripristina')) { await persist(previous); toast('Salvataggio ripristinato.'); }
+  if (await confirmAction('Ripristinare il salvataggio precedente?', `${Model.stats(previous).recorded.length} saldi. I dati attuali saranno conservati come salvataggio precedente.${state.sync ? ' Le modifiche verranno sincronizzate anche sugli altri dispositivi.' : ''}`, 'Ripristina')) { await persist(previous, { trackMonthly: false }); toast('Salvataggio ripristinato.'); }
 }
 document.addEventListener('click', async event => {
   if (event.target.closest('#toggle-numbers')) { setNumbersVisible(!numbersVisible); return; }
@@ -511,7 +540,7 @@ document.addEventListener('click', async event => {
     if (action === 'users-refresh') await loadUsers();
     if (action === 'add') openEntry(currentMonth(), { fresh: true });
     if (action === 'export') exportBackup();
-    if (action === 'csv') { download('saldi-del-conto.csv', Model.csvFor(state), 'text/csv;charset=utf-8'); toast('CSV esportato.'); }
+    if (action === 'csv') { download('saldi-del-conto.csv', Model.csvFor(Model.historyState(state, todayDate())), 'text/csv;charset=utf-8'); toast('CSV esportato.'); }
     if (action === 'import') $('#import-file').click();
     if (action === 'restore') await restore();
     if (action === 'persist-storage') toast(await navigator.storage.persist() ? 'Conservazione persistente concessa dal browser. Mantieni comunque un backup.' : 'Il browser non concede la conservazione persistente. Esporta regolarmente un backup.');
@@ -619,7 +648,7 @@ $('#import-file').addEventListener('change', async event => {
     if (file.size > 20_000_000) throw new Error('Backup troppo grande.');
     const imported = Model.validateState(JSON.parse(await file.text())), summary = Model.stats(imported);
     if (!await confirmAction('Importa questo backup?', `${summary.recorded.length} saldi mensili, ${imported.accounts.length} conti e ${imported.transactions.length} movimenti, obiettivo ${money(imported.settings.targetCents)}${summary.last ? `, ultimo mese ${monthLabel(summary.last.month)}` : ''}. I dati attuali verranno sostituiti.${state.sync ? ' Le modifiche verranno sincronizzate anche sugli altri dispositivi.' : ''}`, 'Sostituisci dati')) return;
-    await persist(imported); if (summary.last) { tableYear = Number(summary.last.month.slice(0, 4)); chartYear = String(tableYear); render(); } toast('Backup importato.');
+    await persist(imported, { trackMonthly: false }); if (summary.last) { tableYear = Number(summary.last.month.slice(0, 4)); chartYear = String(tableYear); render(); } toast('Backup importato.');
   } catch (error) { toast(error instanceof SyntaxError ? 'Il file non contiene un backup JSON leggibile.' : error.message, true); }
 });
 $('#apply-update').addEventListener('click', async () => {
@@ -665,7 +694,7 @@ onCloudChange(async update => {
 document.addEventListener('visibilitychange', async () => { if (document.visibilityState === 'visible') { if (route() === 'account') refreshProfile(); loadUsers(); } if (state && document.visibilityState === 'visible' && !hasPendingUiEdit()) { try { const latest = await Storage.load(); if (!hasPendingUiEdit()) { state = latest; render(); setStatus(); } } catch (error) { toast(error.message, true); } } });
 try {
   initializePwa({ onStatus: status => { pwaStatus = status; setStatus(); if (route() === 'backup' && !hasPendingUiEdit()) render(); }, onUpdate: activate => { activateUpdate = activate; $('#update-banner').hidden = false; } });
-  state = await Storage.load(); const last = Model.stats(state).last;
+  state = await Storage.load(); const last = Model.stats(Model.historyState(state, todayDate())).last;
   if (last) { tableYear = Number(last.month.slice(0, 4)); chartYear = String(tableYear); }
   render(); setStatus();
   let recovering = false, accessError = '';
@@ -701,8 +730,10 @@ content.addEventListener('click', event => {
     if (restoreFocus) $('#goal-view-toggle')?.focus({ preventScroll: true });
     return;
   }
-  const button = event.target.closest('[data-chart-mode]');
+  const button = event.target.closest('#chart-view-toggle');
   if (!button) return;
-  chartMode = button.dataset.chartMode; render();
-  content.querySelector(`[data-chart-mode="${chartMode}"]`)?.focus({ preventScroll: true });
+  const restoreFocus = button === document.activeElement;
+  chartMode = chartMode === 'bar' ? 'line' : 'bar';
+  render();
+  if (restoreFocus) $('#chart-view-toggle')?.focus({ preventScroll: true });
 });

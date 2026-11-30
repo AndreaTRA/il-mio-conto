@@ -6,6 +6,9 @@ export class ArchiveUpdateRequiredError extends Error {
 }
 export const DEFAULT_SETTINGS = Object.freeze({ targetCents: null, deadline: null });
 const MAX_CENTS = 100_000_000_000;
+const MAX_ACCOUNTS = 100;
+const accountIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const romeMonth = new Intl.DateTimeFormat('en', { timeZone: 'Europe/Rome', year: 'numeric', month: '2-digit' });
 
 export function isMonth(value) {
   return typeof value === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(value) && Number(value.slice(0, 4)) >= 1;
@@ -58,8 +61,20 @@ export function emptyState() {
 }
 export function monthAtInstant(instant) {
   if (!isInstant(instant)) throw new Error('Data della verifica non valida.');
-  const parts = Object.fromEntries(new Intl.DateTimeFormat('en', { timeZone: 'Europe/Rome', year: 'numeric', month: '2-digit' }).formatToParts(new Date(instant)).map(part => [part.type, part.value]));
+  const parts = Object.fromEntries(romeMonth.formatToParts(new Date(instant)).map(part => [part.type, part.value]));
   return `${parts.year.padStart(4, '0')}-${parts.month}`;
+}
+function cleanMonthlyTracking(items) {
+  if (items === undefined) return [];
+  if (!Array.isArray(items) || items.length > 119988) throw new Error('Lo storico dei saldi aggiornati non è valido.');
+  const months = new Set();
+  return items.map(item => {
+    if (!item || !isMonth(item.month) || months.has(item.month) || !Number.isSafeInteger(item.balanceCents) || Math.abs(item.balanceCents) > MAX_CENTS * MAX_ACCOUNTS || !isInstant(item.trackedAt) || monthAtInstant(item.trackedAt) !== item.month || !Array.isArray(item.accountIds) || !item.accountIds.length || item.accountIds.length > MAX_ACCOUNTS || new Set(item.accountIds).size !== item.accountIds.length || item.accountIds.some(id => typeof id !== 'string' || !accountIdPattern.test(id))) {
+      throw new Error('Un saldo mensile aggiornato non è valido.');
+    }
+    months.add(item.month);
+    return { month: item.month, balanceCents: item.balanceCents, trackedAt: item.trackedAt, accountIds: [...item.accountIds].sort() };
+  }).sort((a, b) => a.month.localeCompare(b.month));
 }
 function cleanMonthlySnapshot(entry) {
   if (entry.verifiedAt === undefined && entry.accountBalances === undefined) return {};
@@ -95,7 +110,8 @@ export function validateState(raw) {
   const day = raw.settings.reminderDay ?? 1;
   if (!Number.isInteger(day) || day < 1 || day > 31 || raw.settings.reminderDay === null) throw new Error('Scegli un giorno del mese da 1 a 31.');
   const ledger = validateLedger(raw.schemaVersion < 3 ? [] : raw.accounts, raw.schemaVersion < 3 ? [] : raw.transactions);
-  return { schemaVersion: SCHEMA_VERSION, settings: { targetCents: target, deadline, ...(raw.settings.goalChosen === true ? { goalChosen: true } : {}), ...(day !== 1 ? { reminderDay: day } : {}) }, entries, ...ledger };
+  const monthlyTracking = cleanMonthlyTracking(raw.monthlyTracking);
+  return { schemaVersion: SCHEMA_VERSION, settings: { targetCents: target, deadline, ...(raw.settings.goalChosen === true ? { goalChosen: true } : {}), ...(day !== 1 ? { reminderDay: day } : {}) }, entries, ...ledger, ...(raw.monthlyTracking !== undefined ? { monthlyTracking } : {}) };
 }
 export const hasGoal = state => Number.isSafeInteger(state.settings.targetCents) && state.settings.targetCents > 0 && isDate(state.settings.deadline);
 export function requiresGoalSetup(state, isAdmin = false) {
@@ -110,9 +126,92 @@ export function entryFor(state, month) {
 }
 export function setEntry(state, entry) {
   const draft = validateState(state);
+  const previous = entryFor(draft, entry.month);
+  if (draft.monthlyTracking && (previous.balanceCents !== entry.balanceCents || previous.verifiedAt !== entry.verifiedAt)) {
+    draft.monthlyTracking = draft.monthlyTracking.filter(item => item.month !== entry.month);
+  }
   draft.entries = draft.entries.filter(existing => existing.month !== entry.month);
   draft.entries.push(entry);
   return validateState(draft);
+}
+
+function ledgerActivityInMonth(state, active, month, at) {
+  let latest = '';
+  const include = stamp => { if (stamp > latest && (!at || stamp <= at) && monthAtInstant(stamp) === month) latest = stamp; };
+  for (const account of active) include(account.openingAt);
+  const checkpoints = new Map(active.map(account => [account.id, account.openingAt]));
+  for (const item of state.transactions) if (!item.voided && item.occurredAt > checkpoints.get(item.accountId)) include(item.occurredAt);
+  return latest || null;
+}
+
+function hasMonthlyBalance(state, active, month, at) {
+  return entryFor(state, month).balanceCents !== null || (state.monthlyTracking || []).some(item => item.month === month) || ledgerActivityInMonth(state, active, month, at) !== null;
+}
+
+/** Record the ledger total at an edit, keeping the original verification intact. */
+export function trackMonthlyBalance(state, at, { force = false } = {}) {
+  const month = monthAtInstant(at);
+  const active = state.accounts.filter(account => !account.archived);
+  if (!active.length || active.some(account => account.openingAt > at) || (!force && !hasMonthlyBalance(state, active, month, at))) return state;
+  const checkpoints = new Map(active.map(account => [account.id, account.openingAt]));
+  const balanceCents = active.reduce((sum, account) => sum + account.openingCents, 0) + state.transactions.reduce((sum, item) => {
+    return !item.voided && item.occurredAt <= at && item.occurredAt > checkpoints.get(item.accountId) ? sum + item.amountCents : sum;
+  }, 0);
+  const previous = (state.monthlyTracking || []).find(item => item.month === month);
+  const accountIds = active.map(account => account.id).sort();
+  if (!previous && entryFor(state, month).balanceCents === balanceCents) return state;
+  if (previous?.trackedAt > at || (previous?.balanceCents === balanceCents && sameAccountIds(previous.accountIds, accountIds))) return state;
+  return { ...state, monthlyTracking: [...(state.monthlyTracking || []).filter(item => item.month !== month), { month, balanceCents, trackedAt: at, accountIds }].sort((a, b) => a.month.localeCompare(b.month)) };
+}
+
+function sameAccountIds(left, right) {
+  return left.length === right.length && left.every(id => right.includes(id));
+}
+
+/** Backfill one legacy closing balance only when its ledger still proves it. */
+export function recoverPreviousClosingBalance(state, month) {
+  if (state.monthlyTracking !== undefined || monthIndex(month) <= 12) return state;
+  const previousMonth = shiftMonth(month, -1), original = entryFor(state, previousMonth);
+  const active = state.accounts.filter(account => !account.archived);
+  if (original.balanceCents === null || (original.accountBalances && !sameAccountIds(original.accountBalances.map(row => row.accountId), active.map(account => account.id)))) return state;
+  const at = ledgerActivityInMonth(state, active, previousMonth);
+  return at ? trackMonthlyBalance(state, at) : state;
+}
+
+/** Carry a provable legacy closing balance into the first save of a new month. */
+export function trackChangedMonthlyBalance(previous, next, at) {
+  const recovered = recoverPreviousClosingBalance(previous, monthAtInstant(at));
+  let payload = next;
+  if (recovered !== previous && next.monthlyTracking === undefined) {
+    const { month } = recovered.monthlyTracking[0];
+    const before = entryFor(previous, month), after = entryFor(next, month);
+    if (before.balanceCents === after.balanceCents && before.verifiedAt === after.verifiedAt) payload = { ...next, monthlyTracking: recovered.monthlyTracking };
+  }
+  const includedIds = state => state.accounts.filter(account => !account.archived).map(account => account.id);
+  const changed = totalBalance(previous) !== totalBalance(next) || !sameAccountIds(includedIds(previous), includedIds(next));
+  return changed ? trackMonthlyBalance(payload, at, { force: true }) : payload;
+}
+
+/** Display the live total this month and the last captured total in closed months. */
+export function historyState(state, today) {
+  if (!isDate(today)) throw new Error('La data dello storico non è valida.');
+  const month = today.slice(0, 7);
+  const historical = recoverPreviousClosingBalance(state, month);
+  const tracking = new Map((historical.monthlyTracking || []).filter(item => item.month <= month).map(item => [item.month, item]));
+  const active = state.accounts.filter(account => !account.archived);
+  if (active.length && hasMonthlyBalance(state, active, month)) {
+    const balanceCents = totalBalance(state);
+    const current = tracking.get(month);
+    if (current?.balanceCents !== balanceCents) tracking.set(month, { month, balanceCents, trackedAt: null, accountIds: active.map(account => account.id) });
+  }
+  if (!tracking.size) return state;
+  const entries = new Map(state.entries.map(item => [item.month, item]));
+  for (const [month, item] of tracking) {
+    const original = entries.get(month);
+    if (original?.balanceCents === item.balanceCents) continue;
+    entries.set(month, { ...item, note: original?.note || '', tracked: true });
+  }
+  return { ...state, entries: [...entries.values()].sort((a, b) => a.month.localeCompare(b.month)) };
 }
 /** A recorded month's original account set survives later renames or exclusions. */
 export function monthlyAccountRows(state, month) {
@@ -172,11 +271,16 @@ export function monthlyGoalProgress(state, plan) {
   const previousMonth = monthIndex(month) > 12 ? shiftMonth(month, -1) : null;
   const previous = previousMonth ? entryFor(state, previousMonth) : null;
   const current = entryFor(state, month);
-  let baselineCents = previous?.balanceCents ?? null;
+  const historical = recoverPreviousClosingBalance(state, month);
+  const closing = historical.monthlyTracking?.find(item => item.month === previousMonth);
+  let baselineCents = closing?.balanceCents ?? previous?.balanceCents ?? null;
   const currentCents = plan.usesAccounts ? plan.balanceCents : current.balanceCents;
   let accountsChanged = false;
 
-  if (previous?.accountBalances) {
+  if (closing) {
+    const currentIds = plan.usesAccounts ? state.accounts.filter(account => !account.archived).map(account => account.id) : current.accountBalances?.map(row => row.accountId);
+    if (currentIds) accountsChanged = !sameAccountIds(closing.accountIds, currentIds);
+  } else if (previous?.accountBalances) {
     const previousBalances = new Map(previous.accountBalances.map(row => [row.accountId, row.balanceCents]));
     if (plan.usesAccounts) {
       const active = state.accounts.filter(account => !account.archived);
@@ -273,14 +377,16 @@ export function currentYearGrowth(state, today) {
 export function csvFor(state) {
   const quote = value => `"${String(value ?? '').replace(/"/g, '""')}"`;
   const amount = value => value === null ? '' : (value / 100).toFixed(2).replace('.', ',');
-  const rows = [['Data', 'Saldo verificato (€)', 'Variazione (€)', 'Variazione (%)', 'Nota']];
+  const hasTracked = state.entries.some(entry => entry.tracked);
+  const rows = [['Data', hasTracked ? 'Saldo del mese (€)' : 'Saldo verificato (€)', 'Variazione (€)', 'Variazione (%)', 'Nota']];
   const byMonth = new Map(state.entries.map(entry => [entry.month, entry]));
   for (const entry of state.entries) {
     const previous = monthIndex(entry.month) > 12 ? byMonth.get(shiftMonth(entry.month, -1)) : null;
     const change = entry.balanceCents !== null && previous?.balanceCents != null ? entry.balanceCents - previous.balanceCents : null;
     const rate = change !== null && previous?.balanceCents > 0 ? (100 * change / previous.balanceCents).toFixed(2).replace('.', ',') : '';
     const note = /^[=+@\-\t\r]/.test(entry.note) ? "'" + entry.note : entry.note;
-    rows.push([entry.verifiedAt ? new Date(entry.verifiedAt).toLocaleDateString('it-IT', { timeZone: 'Europe/Rome' }) : `01/${entry.month.slice(5)}/${entry.month.slice(0, 4)}`, amount(entry.balanceCents), amount(change), rate, note]);
+    const date = entry.trackedAt || entry.verifiedAt;
+    rows.push([date ? new Date(date).toLocaleDateString('it-IT', { timeZone: 'Europe/Rome' }) : `01/${entry.month.slice(5)}/${entry.month.slice(0, 4)}`, amount(entry.balanceCents), amount(change), rate, note]);
   }
   return '\uFEFF' + rows.map(row => row.map(quote).join(';')).join('\r\n');
 }

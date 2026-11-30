@@ -6,6 +6,7 @@ const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const MISSING = Symbol('missing');
 const isBlank = payload => samePayload(payload, emptyState()) || (
   payload.entries.length === 0 && payload.accounts.length === 0 && payload.transactions.length === 0 &&
+  !payload.monthlyTracking?.length &&
   payload.settings.targetCents === 5000000 && payload.settings.deadline === '2030-12-31' &&
   payload.settings.goalChosen !== true && (payload.settings.reminderDay ?? 1) === 1
 );
@@ -83,7 +84,27 @@ export function mergeArchives(baseInput, localInput, remoteInput, preference = n
   const orphans = transactions.some(item => !accounts.some(account => account.id === item.accountId));
   let ledger = { accounts, transactions };
   if (orphans) ledger = pick('ledger', base ? { accounts: base.accounts, transactions: base.transactions } : MISSING, { accounts: local.accounts, transactions: local.transactions }, { accounts: remote.accounts, transactions: remote.transactions });
-  return { payload: validateState({ schemaVersion: 3, settings, entries, ...ledger }), conflicts };
+
+  // These amounts are derived from the ledger, not independently entered. A
+  // newer capture supersedes an older one without creating a bogus conflict.
+  const baselineTracking = new Map((base?.monthlyTracking || []).map(item => [item.month, item]));
+  const localTracking = new Map((local.monthlyTracking || []).map(item => [item.month, item]));
+  const remoteTracking = new Map((remote.monthlyTracking || []).map(item => [item.month, item]));
+  const chosenEntries = new Map(entries.map(entry => [entry.month, entry]));
+  const manual = item => [item?.balanceCents ?? null, item?.verifiedAt ?? null];
+  const monthlyTracking = [...new Set([...localTracking.keys(), ...remoteTracking.keys()])].flatMap(month => {
+    const left = localTracking.get(month), right = remoteTracking.get(month);
+    const chosen = manual(chosenEntries.get(month));
+    const baseline = manual(maps[0].get(month));
+    const cleared = base && baselineTracking.has(month) && !same(chosen, baseline) &&
+      ((!left && same(chosen, manual(maps[1].get(month)))) || (!right && same(chosen, manual(maps[2].get(month)))));
+    if (cleared) return [];
+    if (!left || !right) return [left || right];
+    if (left.trackedAt === right.trackedAt) return [JSON.stringify(left) >= JSON.stringify(right) ? left : right];
+    return [left.trackedAt > right.trackedAt ? left : right];
+  });
+  const trackingEnabled = [base, local, remote].some(input => input?.monthlyTracking !== undefined);
+  return { payload: validateState({ schemaVersion: 3, settings, entries, ...ledger, ...(trackingEnabled ? { monthlyTracking } : {}) }), conflicts };
 }
 export function conflictFingerprint(local, remote, version) {
   return JSON.stringify([validateState(local), validateState(remote), version]);

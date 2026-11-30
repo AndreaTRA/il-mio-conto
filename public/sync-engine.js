@@ -1,10 +1,36 @@
-import { emptyState, validateState } from './model.js';
+import { emptyState, monthAtInstant, recoverPreviousClosingBalance, trackMonthlyBalance, validateState } from './model.js';
+import { totalBalance } from './ledger.js';
 import { samePayload, sameIdentity, mergeArchives, conflictFingerprint } from './sync-merge.js';
+
+function captureSyncedBalance(payload, current, remote, now) {
+  const base = current.sync.base;
+  const month = monthAtInstant(now);
+  const recovered = recoverPreviousClosingBalance(payload, month);
+  if (!base || !remote.payload || remote.version === current.sync.remoteVersion || totalBalance(base) === totalBalance(remote.payload)) {
+    return trackMonthlyBalance(recovered, now);
+  }
+  const remoteTotal = totalBalance(remote.payload);
+  const affectedCapture = remote.payload.monthlyTracking?.findLast(item => item.balanceCents === remoteTotal && !base.monthlyTracking?.some(prior => prior.month === item.month && prior.trackedAt === item.trackedAt));
+  const remoteAt = affectedCapture?.trackedAt || (Number.isFinite(Date.parse(remote.updatedAt)) ? new Date(remote.updatedAt).toISOString() : null);
+  if (!remoteAt || remoteAt > now) return trackMonthlyBalance(recovered, now);
+  const remoteMonth = monthAtInstant(remoteAt);
+  if (remoteMonth === month) return trackMonthlyBalance(recovered, now, { force: true });
+  // Wallet can update the ledger while all clients are closed. The server's
+  // edit time can still close that month when the local ledger is unmodified.
+  const noPendingLedgerEdits = JSON.stringify(current.accounts) === JSON.stringify(base.accounts) && JSON.stringify(current.transactions) === JSON.stringify(base.transactions);
+  const localCapture = current.monthlyTracking?.find(item => item.month === remoteMonth);
+  const matchingScope = localCapture && affectedCapture && JSON.stringify(localCapture.accountIds) === JSON.stringify(affectedCapture.accountIds);
+  const noLaterCapture = !current.monthlyTracking?.some(item => item.month > remoteMonth);
+  const closingAt = localCapture?.trackedAt > remoteAt ? localCapture.trackedAt : remoteAt;
+  const tracked = noPendingLedgerEdits || (matchingScope && noLaterCapture) ? trackMonthlyBalance(recovered, closingAt, { force: true }) : recovered;
+  return trackMonthlyBalance(tracked, now);
+}
 
 /** Transport and storage are injected so offline/concurrency cases can be tested. */
 export class SyncEngine {
-  constructor({ client, store, online = () => true, onChange = () => {}, lock = null }) {
+  constructor({ client, store, online = () => true, onChange = () => {}, lock = null, now = () => new Date().toISOString() }) {
     this.client = client; this.store = store; this.online = online; this.onChange = onChange; this.lock = lock;
+    this.now = now;
     this.status = { phase: client.configured ? 'signed-out' : 'not-configured', email: null, error: '', conflict: null };
     this.running = null;
     this.generation = 0;
@@ -69,7 +95,8 @@ export class SyncEngine {
         return this.emit({ phase: 'conflict', error: resolution ? 'I dati sono cambiati. Rivedi i valori prima di scegliere.' : '', conflict });
       }
       let staged;
-      try { staged = await this.store.stageCloud(merge.payload, current.revision, identity, remote); }
+      const payload = captureSyncedBalance(merge.payload, current, remote, this.now());
+      try { staged = await this.store.stageCloud(payload, current.revision, identity, remote); }
       catch (error) { if (error.current) continue; throw error; }
       if (!active()) return;
       if (!samePayload(staged, current)) { dataChanged = true; this.onChange({ ...this.status, dataChanged: true }); }

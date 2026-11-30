@@ -131,3 +131,57 @@ test('monthly progress distinguishes missing history, lost savings and a month w
  assert.equal(progress().targetCents, null);
  assert.equal(progress().savedCents, 0);
 });
+
+test('monthly history follows account corrections and keeps the last Rome-local amount after rollover', () => {
+ const november = verify(base(), [1204090, 200000]);
+ const justBeforeMidnight = '2026-11-30T22:59:59.999Z';
+ const adjusted = L.setAccount(november, { ...november.accounts[0], openingCents: 1198400, openingAt: justBeforeMidnight });
+ const history = (state, date, month) => M.entryFor(M.historyState(state, date), month);
+ assert.equal(history(adjusted, '2026-11-30', '2026-11').balanceCents, 1398400);
+ assert.equal(history(adjusted, '2026-11-30', '2026-11').tracked, true);
+ assert.equal(M.entryFor(adjusted, '2026-11').balanceCents, 1404090);
+ assert.equal(M.entryFor(adjusted, '2026-11').verifiedAt, at);
+
+ // The available checkpoint can repair a legacy gap even if the app is first opened in December.
+ assert.equal(history(adjusted, '2026-12-01', '2026-11').balanceCents, 1398400);
+ const closed = M.trackMonthlyBalance(adjusted, justBeforeMidnight);
+ const justAfterMidnight = '2026-11-30T23:00:00.000Z';
+ const december = M.trackMonthlyBalance(L.setAccount(closed, { ...closed.accounts[0], openingCents: 1210400, openingAt: justAfterMidnight }), justAfterMidnight);
+ const firstSave = M.trackChangedMonthlyBalance(adjusted, L.setAccount(adjusted, { ...adjusted.accounts[0], openingCents: 1210400, openingAt: justAfterMidnight }), justAfterMidnight);
+ assert.deepEqual(firstSave.monthlyTracking, december.monthlyTracking);
+ assert.equal(history(december, '2026-12-01', '2026-11').balanceCents, 1398400);
+ assert.equal(history(december, '2026-12-01', '2026-11').trackedAt, justBeforeMidnight);
+ assert.equal(history(december, '2026-12-01', '2026-12').balanceCents, 1410400);
+ assert.equal(M.entryFor(december, '2026-12').verifiedAt, undefined);
+ assert.deepEqual(M.balanceReminders(december, '2026-12-01').map(reminder => reminder.month), ['2026-12']);
+ assert.deepEqual(M.validateState(JSON.parse(JSON.stringify(december))), december);
+ const csv = M.csvFor(M.historyState(december, '2026-12-01'));
+ assert.match(csv, /Saldo del mese \(€\)/);
+ assert.match(csv, /"30\/11\/2026";"13984,00"/);
+
+ const goal = { ...december, settings: { targetCents: 1500000, deadline: '2026-12-31' } };
+ assert.equal(M.monthlyGoalProgress(goal, M.goalPlan(goal, '2026-12-01')).savedCents, 12000);
+ const changedScope = L.setAccount(goal, { ...goal.accounts[1], archived: true });
+ assert.equal(M.monthlyGoalProgress(changedScope, M.goalPlan(changedScope, '2026-12-01')).accountsChanged, true);
+});
+
+test('an explicit historical correction wins over its prior automated balance without changing current checkpoints', () => {
+ const november = verify(base());
+ const adjusted = L.setAccount(november, { ...november.accounts[0], openingCents: 240000, openingAt: '2026-11-30T18:00:00.000Z' });
+ const starting = M.trackMonthlyBalance(adjusted, '2026-11-30T18:00:00.000Z');
+ const corrected = verify(starting, [245000, 70000]);
+ assert.equal(L.totalBalance(corrected), 310000);
+ assert.equal(M.entryFor(M.historyState(corrected, '2026-12-01'), '2026-11').balanceCents, 315000);
+ assert.deepEqual(corrected.monthlyTracking, []);
+ const merged = mergeArchives(starting, starting, corrected);
+ assert.deepEqual(merged.conflicts, []);
+ assert.equal(M.entryFor(M.historyState(merged.payload, '2026-12-01'), '2026-11').balanceCents, 315000);
+});
+
+test('old clients omitting optional history do not erase recorded closing balances', () => {
+ const starting = M.trackMonthlyBalance(base(), '2026-11-30T18:00:00.000Z');
+ const { monthlyTracking, ...oldClient } = starting;
+ const merged = mergeArchives(starting, starting, oldClient);
+ assert.deepEqual(merged.conflicts, []);
+ assert.deepEqual(merged.payload.monthlyTracking, monthlyTracking);
+});
